@@ -1,0 +1,355 @@
+<p align="center"><b>English</b> | <a href="README.vi.md">Tiếng Việt</a></p>
+
+<div align="center">
+
+# `paper-research`
+
+**Turn any AI coding agent into a zero-hallucination scientific research assistant.**  
+*Zero dependencies · No paid API keys · Works across Antigravity, Claude Code, Codex CLI, Cursor & Gemini CLI.*
+
+[![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
+[![Dependencies: stdlib only](https://img.shields.io/badge/dependencies-stdlib%20only-brightgreen.svg)](#why-paper-research)
+[![Agent Skills Standard](https://img.shields.io/badge/Agent%20Skills-SKILL.md-8A2BE2.svg)](#multi-ide-installation)
+[![Tests: 27 Offline Passing](https://img.shields.io/badge/tests-27%20offline%20passing-success.svg)](#testing--verification)
+[![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](./LICENSE)
+
+[Quickstart](#just-talk-naturally) · [Multi-IDE Install](#multi-ide-installation) · [Comparison](#why-paper-research) · [Benchmarks](#benchmarks) · [Architecture](#architecture) · [CLI Reference](#advanced-cli-reference)
+
+</div>
+
+---
+
+> **Built from 55+ open-source research repos:** `paper-research` distills the best architectural patterns — and eliminates the most painful failure modes — from **55+ academic agents, MCP servers, BibTeX managers, and `SKILL.md` suites** (full analysis in [references/benchmark_insights.md](./references/benchmark_insights.md)).
+
+---
+
+## Just Talk Naturally
+
+You never have to memorize CLI flags, tags, or file formats. Invoke `/paper-research` (or ask in plain Vietnamese or English) and let the skill handle query decomposition, multi-source retrieval, deduplication, and citation verification behind the scenes:
+
+```text
+You:
+  /paper-research Tìm giúp tôi các bài báo gần đây về kiểm chứng trích dẫn cho hệ thống RAG
+  và đánh giá xem hướng kết hợp đồ thị tri thức đã có ai làm chưa.
+```
+
+What you get back in chat — **clean, concise, ready to copy** (no raw JSON dumps, no 100-row tables flooding your screen):
+
+```text
+Đã tìm và lọc trùng được 18 bài báo thực tế (2023–2026) từ arXiv, OpenAlex và Crossref.
+Xu hướng chính hiện tập trung vào kiểm chứng ở mức câu/claim sau sinh văn bản; hướng dùng
+đồ thị trích dẫn nhẹ tích hợp trực tiếp vào vòng sinh còn ít công trình công bố.
+
+Top bài sát nhất:
+1. VeriCite — đề xuất cơ chế kiểm chứng nhiều bước giúp giảm trích dẫn sai trong RAG.
+   [qian2025vericite] H. Qian et al., "VeriCite: Towards Reliable Citations in
+   Retrieval-Augmented Generation via Rigorous Verification," SIGIR-AP 2025, 2025.
+2. Zero-shot Scientific Claim Verification — đánh giá khả năng dùng LLM đối chiếu claim với
+   ngữ cảnh trích dẫn khoa học.
+   [alvarez2024zero] C. Alvarez, M. Bennett, and L. L. Wang, "Zero-shot Scientific Claim
+   Verification Using LLMs and Citation Text," Workshop on Scholarly Document Processing (SDP),
+   pp. 269-276, Jan. 2024.
+...
+
+Danh sách đầy đủ và file trích dẫn đã được lưu gọn trong thư mục `paper-research/`.
+```
+
+Everything stays organized inside a single `paper-research/` folder in your active project — **zero stray files in your workspace root**:
+
+```text
+<your-project>/
+└── paper-research/
+    ├── literature_matrix.md   # 12-col matrix (metadata, Source Scope, Topic/Tag, IEEE ref, notes)
+    ├── references.bib         # Deduplicated, LaTeX-escaped BibTeX (canonical English)
+    ├── papers.ris             # Optional Zotero / Mendeley RIS export
+    ├── novelty_report.md      # Single in-place novelty & research gap report (no sprawl)
+    ├── research_log.md        # Reproducible search history (timestamp, query, filters, counts)
+    ├── fulltext/              # Clean arXiv HTML5 full-text Markdown (pure stdlib)
+    ├── pdfs/                  # Downloaded Open Access PDFs (<cite_key>.pdf)
+    ├── drafts/                # Created ONLY when you explicitly ask to draft a section
+    └── .cache/                # Full-abstract JSON + same-day query cache
+```
+
+---
+
+## Why `paper-research`?
+
+Most open-source academic research tools either break on heavy Python/Node dependencies, require paid API keys, dump massive JSON payloads into your LLM context window, or silently hallucinate citations when an API fails.
+
+| Capability | `paper-research` | PaperQA2 | `paper-search-mcp` | `K-Dense` Skills | Perplexity |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Zero external dependencies (Python stdlib)** | **Yes** | No (`pip`/LLM stack) | No (MCP runtime) | Partial | Web app |
+| **No paid API keys required** | **Yes** | Needs LLM API | Mostly | Partial | Subscription |
+| **Multi-IDE `SKILL.md` standard** | **Yes** | No | MCP only | **Yes** | No |
+| **Real multi-source APIs (arXiv + OpenAlex + Crossref)** | **Yes** | Semantic Scholar / local | **Yes** | Partial | Web search |
+| **Backward + forward citation snowballing** | **Yes (OpenAlex)** | No | No | Partial | No |
+| **Zero-dep full-text extraction (arXiv HTML5 -> MD)** | **Yes** | PDF libs | PDF libs | External tools | Web snippet |
+| **Preprint -> published auto-upgrade + idempotent `.bib`** | **Yes** | No | No | No | No |
+| **Mechanical draft citation audit + `abstract-only` warning** | **Yes** | Built-in RAG | No | Partial | No |
+| **Auto `vi` / `en` adaptation (canonical `.bib`/`.ris`)** | **Yes** | Prompt only | No | No | Prompt only |
+| **100% offline deterministic unit test suite** | **Yes (27 tests)** | Partial | Partial | Varies | N/A |
+
+---
+
+## Benchmarks
+
+Measured locally on **Windows 11 · Python 3.15.2 · 100% stdlib** (live query: `"citation verification LLM"`, `--source all --limit 5 --year-from 2023`, reproducible via `scripts/` and `tests/`):
+
+| Metric | Measured Result | Why It Matters |
+| :--- | :---: | :--- |
+| **`SKILL.md` context footprint** | **72 lines · ~1,738 tokens** | Progressive disclosure keeps agent startup cheap; `references/` load only on demand. |
+| **Stdout vs. JSON token reduction** | **622 tok vs. 7,383 tok (-91.6%)** | Prints 1 line/paper to stdout while preserving 100% full abstracts in `.cache/` for scripts. |
+| **Cold 3-source live search** (arXiv + OpenAlex + Crossref) | **4.69 s** | Resilient retry/backoff + per-source fault isolation with zero paid keys. |
+| **Warm same-day cache hit** | **0.198 s (23.7× faster)** | Eliminates redundant API calls and rate-limit errors during iterative exploration. |
+| **Dedupe + BibTeX + 12-col Matrix + IEEE + RIS** | **0.186 s** | Instant non-destructive incremental merges preserving manual notes & `cite_key`s. |
+| **arXiv HTML5 full-text extraction (`--fetch-fulltext`)** | **26–49 KB clean MD/paper** | Real sections & LaTeX `<math alttext>` extracted with Python's `html.parser` — no `pypdf`. |
+| **Offline unit test suite (`unittest`)** | **27/27 pass · 0.15–0.58 s** | Deterministic XML/JSON fixtures; runs identically in CI on Linux, Windows & macOS. |
+
+---
+
+## Multi-IDE Installation
+
+`paper-research` follows the open **Agent Skills (`SKILL.md`)** standard, so you can install it in one line for **Antigravity** or clone it once and link it across **Claude Code, OpenAI Codex CLI, Cursor, and Gemini CLI**.
+
+### Quick Install (Antigravity)
+
+#### Option 1 — One-Line Installer *(Recommended)*
+
+- **Windows (PowerShell):**
+  ```powershell
+  irm https://raw.githubusercontent.com/justluan1/paper-research/main/install.ps1 | iex
+  ```
+- **macOS / Linux:**
+  ```bash
+  curl -sSL https://raw.githubusercontent.com/justluan1/paper-research/main/install.sh | bash
+  ```
+
+#### Option 2 — Git Clone
+
+- **macOS / Linux:**
+  ```bash
+  git clone https://github.com/justluan1/paper-research.git "$HOME/.gemini/config/skills/paper-research"
+  ```
+- **Windows (`cmd`):**
+  ```cmd
+  git clone https://github.com/justluan1/paper-research.git "%USERPROFILE%\.gemini\config\skills\paper-research"
+  ```
+
+#### Updating
+
+- If installed via **Option 1**: simply re-run the one-line installer command above.
+- If installed via **Option 2**: run `git pull` inside the `paper-research` skill directory.
+- Then **restart Antigravity** to reload the updated skill.
+
+---
+
+### Supported Agents & Skill Paths (Multi-IDE)
+
+| AI Agent / IDE | Global Skill Path | Project-Local Path | Trigger |
+| :--- | :--- | :--- | :--- |
+| **Google Antigravity** | `~/.gemini/config/skills/paper-research` *(or `~/.antigravity/skills/paper-research`)* | `.agents/skills/paper-research` | `/paper-research` |
+| **Claude Code** | `~/.claude/skills/paper-research` | `.claude/skills/paper-research` | `/paper-research` |
+| **OpenAI Codex CLI** | `~/.codex/skills/paper-research` | `.agents/skills/paper-research` or `.codex/skills/` | `$paper-research` / auto |
+| **Cursor** | `~/.cursor/skills/paper-research` | `.cursor/skills/paper-research` or `.agents/skills/` | `/paper-research` / auto |
+| **Gemini CLI** | `~/.gemini/skills/paper-research` | `.gemini/skills/paper-research` | Auto / skill prompt |
+
+<details>
+<summary><b>Link One Local Clone Across Multiple IDEs (Windows PowerShell — Junctions)</b></summary>
+
+Clone once to any folder (e.g. `C:\path\to\paper-research`), then link to every agent you use:
+
+```powershell
+$REPO = "C:\path\to\paper-research"
+
+# Google Antigravity
+New-Item -ItemType Directory -Force "$env:USERPROFILE\.gemini\config\skills" | Out-Null
+cmd /c mklink /J "$env:USERPROFILE\.gemini\config\skills\paper-research" "$REPO"
+
+# Claude Code
+New-Item -ItemType Directory -Force "$env:USERPROFILE\.claude\skills" | Out-Null
+cmd /c mklink /J "$env:USERPROFILE\.claude\skills\paper-research" "$REPO"
+
+# OpenAI Codex CLI
+New-Item -ItemType Directory -Force "$env:USERPROFILE\.codex\skills" | Out-Null
+cmd /c mklink /J "$env:USERPROFILE\.codex\skills\paper-research" "$REPO"
+
+# Cursor
+New-Item -ItemType Directory -Force "$env:USERPROFILE\.cursor\skills" | Out-Null
+cmd /c mklink /J "$env:USERPROFILE\.cursor\skills\paper-research" "$REPO"
+```
+
+</details>
+
+<details>
+<summary><b>Link One Local Clone Across Multiple IDEs (macOS / Linux — Symlinks)</b></summary>
+
+```bash
+REPO="$HOME/projects/paper-research"
+git clone https://github.com/justluan1/paper-research.git "$REPO"
+
+# Google Antigravity
+mkdir -p ~/.gemini/config/skills
+ln -sfn "$REPO" ~/.gemini/config/skills/paper-research
+
+# Claude Code
+mkdir -p ~/.claude/skills
+ln -sfn "$REPO" ~/.claude/skills/paper-research
+
+# OpenAI Codex CLI
+mkdir -p ~/.codex/skills
+ln -sfn "$REPO" ~/.codex/skills/paper-research
+
+# Cursor
+mkdir -p ~/.cursor/skills
+ln -sfn "$REPO" ~/.cursor/skills/paper-research
+```
+
+</details>
+
+<details>
+<summary><b>Project-Local Installation (Share via Git with Your Team)</b></summary>
+
+```bash
+# Works across Antigravity, Codex CLI, and Cursor
+mkdir -p .agents/skills
+git clone https://github.com/justluan1/paper-research.git .agents/skills/paper-research
+
+# Or for Claude Code project-scoped skills
+mkdir -p .claude/skills
+cp -R .agents/skills/paper-research .claude/skills/paper-research
+```
+
+</details>
+
+### Optional Environment Variables (Not Required)
+
+Everything runs keyless out of the box. For heavy survey runs, you may optionally set:
+- `PAPER_RESEARCH_EMAIL` — adds `mailto:` to the `User-Agent` header for Crossref's polite pool.
+- `OPENALEX_API_KEY` — free OpenAlex API key for higher daily quotas.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    U["Natural Prompt (/paper-research)"] --> A["Agent Reasoning (SKILL.md · 72 lines)"]
+    A -->|"1. Silent query & filter inference"| S["scripts/search_papers.py"]
+    S -->|"Atom XML"| ARX["arXiv API"]
+    S -->|"REST JSON + snowball"| OAX["OpenAlex API"]
+    S -->|"REST JSON + polite UA"| CRF["Crossref API"]
+    ARX & OAX & CRF -->|"Same-day cache + full abstracts"| RAW["paper-research/.cache/search_results.json"]
+    S -->|"--fetch-fulltext (arXiv HTML5)"| FT["paper-research/fulltext/<key>.md"]
+    S -->|"--fetch-pdf (OA fallback)"| PDF["paper-research/pdfs/<key>.pdf"]
+    S -->|"Auto append"| LOG["paper-research/research_log.md"]
+    RAW --> B["scripts/build_bib.py"]
+    B -->|"Dedupe + Preprint->Published + Escape"| BIB["paper-research/references.bib"]
+    B -->|"--export-ris"| RIS["paper-research/papers.ris"]
+    B -->|"12-col + Source Scope + IEEE + Notes"| MAT["paper-research/literature_matrix.md"]
+    BIB & MAT --> A
+    A -->|"2. In-place Novelty Report"| NOV["paper-research/novelty_report.md"]
+    A -->|"3. On-demand Drafting"| DRF["paper-research/drafts/*.tex / *.md"]
+    DRF -->|"4. --verify-draft & --check-links"| B
+```
+
+### Two-Layer Anti-Hallucination Design
+
+1. **Policy & Provenance Layer (`SKILL.md` + `references/paper_outline.md`):**
+   - Closed-world citation rule: every `\cite{...}` or `[@key]` must exist in `paper-research/references.bib`.
+   - Strict `Source Scope` discipline: papers default to `abstract-only` (only upgraded to `full-text` after reading `fulltext/<key>.md` or `pdfs/<key>.pdf`). For `abstract-only` works, the agent may only discuss topic, scope, and high-level approach — never extrapolating experimental metrics.
+   - Real-metadata-only IEEE references: missing `vol.`, `no.`, `pp.`, or `Month` fields are cleanly omitted, never guessed.
+2. **Mechanical Verification Layer (`scripts/build_bib.py`):**
+   - `--verify-draft` audits every LaTeX/Pandoc citation key against `references.bib` (exits `1` on any fabricated/missing key), warns on cited `abstract-only` papers, and lists unused bibliography entries.
+   - `--check-links` probes DOI/URL reachability via HTTP `HEAD` (with 1-byte `GET` fallback on `HTTP 405`).
+
+---
+
+## Advanced CLI Reference
+
+Both scripts can also be run directly in your terminal or CI pipelines without an AI agent.
+
+<details>
+<summary><b>Click to expand standalone CLI examples (`search_papers.py` & `build_bib.py`)</b></summary>
+
+```powershell
+# 1. Multi-source search + filters + topic tag + arXiv HTML5 full-text extraction
+python "scripts/search_papers.py" `
+  --query "retrieval augmented generation citation verification" `
+  --source all `
+  --limit 8 `
+  --year-from 2022 `
+  --min-citations 5 `
+  --tag "rag-audit" `
+  --fetch-fulltext
+
+# 2. Backward + forward citation snowballing from a seed DOI or OpenAlex ID (W...)
+python "scripts/search_papers.py" `
+  --snowball "10.18653/v1/2024.sdp-1.25" `
+  --limit 8 `
+  --tag "rag-snowball" `
+  --append
+
+# 3. Optional Open Access PDF fallback & bypassing same-day cache
+python "scripts/search_papers.py" `
+  --query "citation hallucination detection" `
+  --fetch-pdf --no-cache --append
+
+# 4. Dedupe, upgrade preprints -> published, update matrix (--lang vi|en|auto) & export Zotero RIS
+python "scripts/build_bib.py" --lang vi --export-ris
+
+# 5. Check DOI/URL link reachability across paper-research/references.bib
+python "scripts/build_bib.py" --check-links
+
+# 6. Audit a LaTeX or Markdown draft (missing keys + abstract-only warnings + unused entries)
+python "scripts/build_bib.py" --verify-draft "paper-research/drafts/related_work.tex"
+```
+
+</details>
+
+---
+
+## Testing & Verification
+
+All 27 unit tests run **100% offline** using realistic XML/JSON fixtures and are verified via GitHub Actions across **Ubuntu, Windows, and macOS** on Python **3.10, 3.12, and 3.13** ([.github/workflows/test.yml](./.github/workflows/test.yml)):
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+### Repository Structure
+
+```text
+paper-research/
+├── SKILL.md                          # Lean 72-line Agent Skill manifest (Antigravity / Claude / Codex / Cursor)
+├── README.md                         # English documentation (default)
+├── README.vi.md                      # Vietnamese documentation (Tiếng Việt)
+├── install.ps1                       # One-line Windows PowerShell installer
+├── install.sh                        # One-line macOS / Linux installer
+├── LICENSE                           # MIT License
+├── .github/workflows/test.yml        # Cross-platform CI matrix (Linux / Windows / macOS)
+├── scripts/
+│   ├── _common.py                    # Shared normalization, User-Agent & canonical cite_key engine
+│   ├── search_papers.py              # arXiv / OpenAlex / Crossref + snowball + cache + HTML5 fulltext + PDF
+│   └── build_bib.py                  # Dedupe, preprint upgrade, BibTeX/RIS/IEEE, matrix, link & draft audit
+├── references/
+│   ├── benchmark_insights.md         # Architectural distillation from 55+ open-source research repos
+│   └── paper_outline.md              # Novelty report template, academic outline & pre-submission checklist
+└── tests/
+    ├── fixtures/                     # Offline arXiv XML, OpenAlex JSON & Crossref JSON samples
+    ├── test_search_papers.py         # Parser, filter, snowball, cache, HTML5 fulltext, PDF & CLI tests
+    └── test_build_bib.py             # Dedupe, upgrade, BibTeX, RIS, IEEE, lang, link & draft audit tests
+```
+
+---
+
+## Honest Limitations
+
+- **HTML5 full text covers modern arXiv papers only:** Older arXiv papers and paywalled publisher PDFs fall back to `--fetch-pdf` (where Open Access exists) or remain conservatively labeled `abstract-only`.
+- **Publisher bot-protection on `--check-links`:** Some publishers (e.g., ACM Digital Library) return `HTTP 403` to automated `HEAD`/`GET` requests even when the DOI resolves normally in a browser; verify `403` entries manually before removing them.
+- **Anonymous OpenAlex quota:** Keyless queries share a daily IP budget; same-day caching avoids redundant calls, and setting a free `OPENALEX_API_KEY` raises limits for large-scale systematic reviews.
+
+---
+
+## License
+
+Released under the [MIT License](./LICENSE).
