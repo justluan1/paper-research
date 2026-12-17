@@ -29,29 +29,29 @@ You never have to memorize CLI flags, tags, or file formats. Invoke `/paper-rese
 
 ```text
 You:
-  /paper-research Tìm giúp tôi các bài báo gần đây về kiểm chứng trích dẫn cho hệ thống RAG
-  và đánh giá xem hướng kết hợp đồ thị tri thức đã có ai làm chưa.
+  /paper-research Find recent papers on citation verification for RAG systems
+  and check whether combining a lightweight citation graph has already been explored.
 ```
 
 What you get back in chat — **clean, concise, ready to copy** (no raw JSON dumps, no 100-row tables flooding your screen):
 
 ```text
-Đã tìm và lọc trùng được 18 bài báo thực tế (2023–2026) từ arXiv, OpenAlex và Crossref.
-Xu hướng chính hiện tập trung vào kiểm chứng ở mức câu/claim sau sinh văn bản; hướng dùng
-đồ thị trích dẫn nhẹ tích hợp trực tiếp vào vòng sinh còn ít công trình công bố.
+Retrieved and deduplicated 18 real papers (2023–2026) across arXiv, OpenAlex, and Crossref.
+Current work focuses mainly on post-hoc claim-level verification; integrating a lightweight
+citation graph directly into the generation loop remains relatively underexplored.
 
-Top bài sát nhất:
-1. VeriCite — đề xuất cơ chế kiểm chứng nhiều bước giúp giảm trích dẫn sai trong RAG.
+Top closest papers:
+1. VeriCite — proposes a multi-stage verification loop to reduce fabricated citations in RAG.
    [qian2025vericite] H. Qian et al., "VeriCite: Towards Reliable Citations in
    Retrieval-Augmented Generation via Rigorous Verification," SIGIR-AP 2025, 2025.
-2. Zero-shot Scientific Claim Verification — đánh giá khả năng dùng LLM đối chiếu claim với
-   ngữ cảnh trích dẫn khoa học.
+2. Zero-shot Scientific Claim Verification — evaluates LLM-based claim checking against
+   scientific citation contexts.
    [alvarez2024zero] C. Alvarez, M. Bennett, and L. L. Wang, "Zero-shot Scientific Claim
    Verification Using LLMs and Citation Text," Workshop on Scholarly Document Processing (SDP),
    pp. 269-276, Jan. 2024.
 ...
 
-Danh sách đầy đủ và file trích dẫn đã được lưu gọn trong thư mục `paper-research/`.
+The full list and citation files have been saved cleanly in `paper-research/`.
 ```
 
 Everything stays organized inside a single `paper-research/` folder in your active project — **zero stray files in your workspace root**:
@@ -294,8 +294,8 @@ python "scripts/search_papers.py" `
   --query "citation hallucination detection" `
   --fetch-pdf --no-cache --append
 
-# 4. Dedupe, upgrade preprints -> published, update matrix (--lang vi|en|auto) & export Zotero RIS
-python "scripts/build_bib.py" --lang vi --export-ris
+# 4. Dedupe, upgrade preprints -> published, update matrix (--lang en|vi|auto) & export Zotero RIS
+python "scripts/build_bib.py" --lang en --export-ris
 
 # 5. Check DOI/URL link reachability across paper-research/references.bib
 python "scripts/build_bib.py" --check-links
