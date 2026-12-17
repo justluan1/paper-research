@@ -2,14 +2,13 @@
 
 <div align="center">
 
-```text
-████░   ███░  ████░  ████░ ████░       ████░  ████░  ████░ ████░  ███░  ████░   ████░ █░  █░
-█░░░█░ █░░░█░ █░░░█░ █░░░░ █░░░█░      █░░░█░ █░░░░ █░░░░░ █░░░░ █░░░█░ █░░░█░ █░░░░░ █░  █░
-████░░ █████░ ████░░ ███░  ████░░ ███░ ████░░ ███░  ░███░  ███░  █████░ ████░░ █░     █████░
-█░░░░  █░░░█░ █░░░░  █░░░  █░░█░  ░░░░ █░░█░  █░░░   ░░░█░ █░░░  █░░░█░ █░░█░  █░     █░░░█░
-█░     █░  █░ █░     ████░ █░ ░█░      █░ ░█░ ████░ ████░░ ████░ █░  █░ █░ ░█░ ░████░ █░  █░
-░░     ░░  ░░ ░░     ░░░░░ ░░  ░░      ░░  ░░ ░░░░░ ░░░░░  ░░░░░ ░░  ░░ ░░  ░░  ░░░░░ ░░  ░░
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/banner-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="./assets/banner-light.svg">
+  <img alt="PAPER-RESEARCH" src="./assets/banner-dark.svg" width="760">
+</picture>
+
+<br/>
 
 **Turn any AI coding agent into a zero-hallucination scientific research assistant.**  
 *Zero dependencies · No paid API keys · Works across Antigravity, Claude Code, Codex CLI, Cursor & Gemini CLI.*
@@ -333,6 +332,7 @@ paper-research/
 ├── install.ps1                       # One-line Windows PowerShell installer
 ├── install.sh                        # One-line macOS / Linux installer
 ├── LICENSE                           # MIT License
+├── assets/                           # Adaptive Dark/Light halftone SVG banners
 ├── .github/workflows/test.yml        # Cross-platform CI matrix (Linux / Windows / macOS)
 ├── scripts/
 │   ├── _common.py                    # Shared normalization, User-Agent & canonical cite_key engine

@@ -2,14 +2,13 @@
 
 <div align="center">
 
-```text
-████░   ███░  ████░  ████░ ████░       ████░  ████░  ████░ ████░  ███░  ████░   ████░ █░  █░
-█░░░█░ █░░░█░ █░░░█░ █░░░░ █░░░█░      █░░░█░ █░░░░ █░░░░░ █░░░░ █░░░█░ █░░░█░ █░░░░░ █░  █░
-████░░ █████░ ████░░ ███░  ████░░ ███░ ████░░ ███░  ░███░  ███░  █████░ ████░░ █░     █████░
-█░░░░  █░░░█░ █░░░░  █░░░  █░░█░  ░░░░ █░░█░  █░░░   ░░░█░ █░░░  █░░░█░ █░░█░  █░     █░░░█░
-█░     █░  █░ █░     ████░ █░ ░█░      █░ ░█░ ████░ ████░░ ████░ █░  █░ █░ ░█░ ░████░ █░  █░
-░░     ░░  ░░ ░░     ░░░░░ ░░  ░░      ░░  ░░ ░░░░░ ░░░░░  ░░░░░ ░░  ░░ ░░  ░░  ░░░░░ ░░  ░░
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/banner-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="./assets/banner-light.svg">
+  <img alt="PAPER-RESEARCH" src="./assets/banner-dark.svg" width="760">
+</picture>
+
+<br/>
 
 **Biến mọi AI coding agent thành trợ lý nghiên cứu khoa học không bịa trích dẫn.**  
 *Không dependency ngoài · Không cần API key trả phí · Chạy chuẩn trên Antigravity, Claude Code, Codex CLI, Cursor & Gemini CLI.*
@@ -333,6 +332,7 @@ paper-research/
 ├── install.ps1                       # Script cài đặt 1 dòng cho Windows PowerShell
 ├── install.sh                        # Script cài đặt 1 dòng cho macOS / Linux
 ├── LICENSE                           # Giấy phép MIT
+├── assets/                           # Banner SVG halftone tự đổi Dark/Light mode
 ├── .github/workflows/test.yml        # CI đa nền tảng (Linux / Windows / macOS)
 ├── scripts/
 │   ├── _common.py                    # Hàm chuẩn hóa, User-Agent & sinh cite_key dùng chung
