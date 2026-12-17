@@ -1,0 +1,550 @@
+"""Offline unit tests for scripts/build_bib.py."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+
+import build_bib as bb  # noqa: E402
+import search_papers as sp  # noqa: E402
+
+FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
+
+
+class TestBuildBibCore(unittest.TestCase):
+    def _load_fixture_entries(self) -> list[bb.BibEntry]:
+        arxiv_recs = sp.parse_arxiv_xml((FIXTURES_DIR / "arxiv_sample.xml").read_text(encoding="utf-8"))
+        openalex_recs = sp.parse_openalex_json(
+            json.loads((FIXTURES_DIR / "openalex_sample.json").read_text(encoding="utf-8"))
+        )
+        crossref_recs = sp.parse_crossref_json(
+            json.loads((FIXTURES_DIR / "crossref_sample.json").read_text(encoding="utf-8"))
+        )
+        entries: list[bb.BibEntry] = []
+        for rec in arxiv_recs + openalex_recs + crossref_recs:
+            d = rec.to_dict()
+            entries.append(
+                bb.BibEntry(
+                    entry_type=d["entry_type"],
+                    title=d["title"],
+                    authors=d["authors"],
+                    year=d["year"],
+                    venue=d["venue"],
+                    volume=d["volume"],
+                    number=d["number"],
+                    pages=d["pages"],
+                    month=d["month"],
+                    doi=d["doi"],
+                    arxiv_id=d["arxiv_id"],
+                    primary_category=d["primary_category"],
+                    url=d["url"],
+                    abstract=d["abstract"],
+                    citation_count=d["citation_count"],
+                    source=d["source"],
+                )
+            )
+        return entries
+
+    def test_default_out_dir_is_paper_research(self) -> None:
+        args = bb.build_arg_parser().parse_args([])
+        self.assertEqual(args.out_dir, "paper-research")
+
+    def test_dedupe_merges_arxiv_openalex_crossref_and_upgrades_preprint(self) -> None:
+        raw_entries = self._load_fixture_entries()
+        self.assertEqual(len(raw_entries), 6)
+
+        merged, added, dups = bb.deduplicate_and_merge([], raw_entries)
+        self.assertEqual(len(merged), 4)
+        self.assertEqual(added, 4)
+        self.assertEqual(dups, 2)
+
+        upgraded = merged[0]
+        self.assertEqual(upgraded.cite_key, "garcia2024retrieval")
+        self.assertEqual(upgraded.entry_type, "inproceedings")
+        self.assertEqual(upgraded.doi, "10.1145/3600001.3600002")
+        self.assertEqual(upgraded.arxiv_id, "2401.12345")
+        self.assertEqual(upgraded.venue, "Proceedings of ACL & NLP 2024")
+        self.assertEqual(upgraded.citation_count, 42)
+        self.assertEqual(len(upgraded.authors), 4)
+
+        keys = [e.cite_key for e in merged]
+        self.assertIn("garcia2024retrievala", keys)
+        self.assertEqual(len(keys), len(set(keys)))
+
+    def test_latex_escaping_and_round_trip_idempotency(self) -> None:
+        sample = "100% of A & B: #1_test ($50) ~ ^ {braces}"
+        escaped = bb.escape_latex(sample)
+        self.assertIn(r"\%", escaped)
+        self.assertIn(r"\&", escaped)
+        self.assertIn(r"\#", escaped)
+        self.assertIn(r"\_", escaped)
+        self.assertIn(r"\$", escaped)
+        self.assertIn(r"\{braces\}", escaped)
+        self.assertEqual(bb.unescape_latex(escaped), sample)
+
+        entries, _, _ = bb.deduplicate_and_merge([], self._load_fixture_entries())
+        bib_v1 = bb.render_bibtex(entries)
+        parsed = bb.parse_bibtex_text(bib_v1)
+        self.assertEqual(len(parsed), len(entries))
+        bib_v2 = bb.render_bibtex(parsed)
+        self.assertEqual(bib_v1, bib_v2)
+
+    def test_incremental_merge_preserves_existing_keys_and_matrix_notes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "paper-research"
+            cache_dir = out_dir / ".cache"
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            batch1_recs = sp.parse_arxiv_xml((FIXTURES_DIR / "arxiv_sample.xml").read_text(encoding="utf-8"))
+            (cache_dir / "search_results.json").write_text(
+                json.dumps({"papers": [r.to_dict() for r in batch1_recs]}, indent=2),
+                encoding="utf-8",
+            )
+
+            # Default --input automatically reads <out-dir>/.cache/search_results.json.
+            rc1 = bb.main(["--out-dir", str(out_dir)])
+            self.assertEqual(rc1, 0)
+
+            matrix_path = out_dir / "literature_matrix.md"
+            matrix_text = matrix_path.read_text(encoding="utf-8")
+            self.assertIn("| Source Scope | Topic/Tag | IEEE Reference |", matrix_text)
+            self.assertIn("| `abstract-only` |", matrix_text)
+            updated_matrix = matrix_text.replace(
+                "| _TBD_ | _TBD_ | _TBD_ |",
+                "| Graph citation audit | Abstract-only eval | Core baseline for gap 1 |",
+                1,
+            ).replace("| `abstract-only` |", "| `full-text` |", 1)
+            matrix_path.write_text(updated_matrix, encoding="utf-8")
+
+            oa_recs = sp.parse_openalex_json(
+                json.loads((FIXTURES_DIR / "openalex_sample.json").read_text(encoding="utf-8"))
+            )
+            cr_recs = sp.parse_crossref_json(
+                json.loads((FIXTURES_DIR / "crossref_sample.json").read_text(encoding="utf-8"))
+            )
+            batch2_path = cache_dir / "batch2.json"
+            batch2_path.write_text(
+                json.dumps({"papers": [r.to_dict() for r in oa_recs + cr_recs]}, indent=2),
+                encoding="utf-8",
+            )
+
+            rc2 = bb.main(["--input", str(batch2_path), "--out-dir", str(out_dir)])
+            self.assertEqual(rc2, 0)
+
+            final_bib = (out_dir / "references.bib").read_text(encoding="utf-8")
+            final_matrix = matrix_path.read_text(encoding="utf-8")
+
+            self.assertIn("@inproceedings{garcia2024retrieval,", final_bib)
+            self.assertIn("garcia2024retrievala", final_bib)
+            self.assertIn("kowalski2023bibtex", final_bib)
+            self.assertIn("| `garcia2024retrieval` |", final_matrix)
+            garcia_line = [ln for ln in final_matrix.splitlines() if "`garcia2024retrieval`" in ln][0]
+            self.assertIn("| `full-text` |", garcia_line)
+            self.assertIn("Graph citation audit", garcia_line)
+            self.assertIn("[garcia2024retrieval]", garcia_line)
+            self.assertIn("Core baseline for gap 1", final_matrix)
+            self.assertIn("10.1145/3600001.3600002", final_matrix)
+            kowalski_line = [ln for ln in final_matrix.splitlines() if "`kowalski2023bibtex`" in ln][0]
+            self.assertIn("| `abstract-only` |", kowalski_line)
+            self.assertIn("vol. 60, no. 6, pp. 100123-100139, Nov. 2023.", kowalski_line)
+
+    def test_source_scope_legacy_matrix_upgrade_and_json_override(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "paper-research"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            legacy_matrix = out_dir / "literature_matrix.md"
+            legacy_matrix.write_text(
+                "\n".join(
+                    [
+                        "# Literature Matrix",
+                        "",
+                        "| Cite Key | Title | Authors | Year | Venue | DOI/URL | Method/Contribution | Limitations | Relevance/Novelty Notes |",
+                        "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+                        "| `garcia2024retrieval` | Old Title | José García | 2024 | arXiv | - | Legacy note | Legacy limit | Legacy rel |",
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            parsed_notes = bb.parse_existing_matrix_notes(legacy_matrix)
+            self.assertEqual(
+                parsed_notes["garcia2024retrieval"],
+                ("abstract-only", "", "Legacy note", "Legacy limit", "Legacy rel"),
+            )
+
+            json_path = out_dir / "papers.json"
+            json_path.write_text(
+                json.dumps(
+                    {
+                        "papers": [
+                            {
+                                "title": "Open Access Full Text Paper",
+                                "authors": ["Ada Lovelace"],
+                                "year": 2025,
+                                "venue": "Open Science Journal",
+                                "doi": "10.1000/oa.2025.1",
+                                "source": "openalex",
+                                "source_scope": "full-text",
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            rc = bb.main(["--input", str(json_path), "--out-dir", str(out_dir)])
+            self.assertEqual(rc, 0)
+            rendered = legacy_matrix.read_text(encoding="utf-8")
+            self.assertIn("| `lovelace2025open` |", rendered)
+            lovelace_line = [ln for ln in rendered.splitlines() if "`lovelace2025open`" in ln][0]
+            self.assertIn("| `full-text` |", lovelace_line)
+            self.assertIn('[lovelace2025open] A. Lovelace, "Open Access Full Text Paper," Open Science Journal, 2025.', lovelace_line)
+
+    def test_ieee_citation_formatting_real_metadata_only(self) -> None:
+        full_entry = bb.BibEntry(
+            cite_key="kowalski2023bibtex",
+            entry_type="article",
+            title="BibTeX Hygiene in Automated Academic Writing",
+            authors=["Łukasz Kowalski", "Alice Smith"],
+            year=2023,
+            month="Nov.",
+            venue="Information Processing & Management",
+            volume="60",
+            number="6",
+            pages="100123-100139",
+        )
+        self.assertEqual(
+            bb.format_ieee_citation(full_entry),
+            '[kowalski2023bibtex] Ł. Kowalski and A. Smith, "BibTeX Hygiene in Automated Academic Writing," Information Processing & Management, vol. 60, no. 6, pp. 100123-100139, Nov. 2023.',
+        )
+
+        # Missing vol/no/pp/month must be cleanly omitted (never fabricated).
+        partial_entry = bb.BibEntry(
+            cite_key="nguyen2021legacy",
+            entry_type="misc",
+            title="Legacy Preprint Without DOI",
+            authors=["Bob Nguyen"],
+            year=2021,
+            venue="arXiv preprint",
+            arxiv_id="2105.09876",
+        )
+        ieee_partial = bb.format_ieee_citation(partial_entry)
+        self.assertEqual(
+            ieee_partial,
+            '[nguyen2021legacy] B. Nguyen, "Legacy Preprint Without DOI," arXiv preprint arXiv:2105.09876, 2021.',
+        )
+        self.assertNotIn("vol.", ieee_partial)
+        self.assertNotIn("no.", ieee_partial)
+        self.assertNotIn("pp.", ieee_partial)
+
+    def test_export_ris_combined_and_standalone(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "paper-research"
+            cache_dir = out_dir / ".cache"
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            entries = self._load_fixture_entries()
+            (cache_dir / "search_results.json").write_text(
+                json.dumps({"papers": [e.__dict__ for e in entries]}),
+                encoding="utf-8",
+            )
+
+            rc1 = bb.main(["--out-dir", str(out_dir), "--export-ris"])
+            self.assertEqual(rc1, 0)
+            ris_path = out_dir / "papers.ris"
+            self.assertTrue(ris_path.exists())
+            ris_text = ris_path.read_text(encoding="utf-8")
+            self.assertIn("TY  - CONF", ris_text)
+            self.assertIn("TY  - JOUR", ris_text)
+            self.assertIn("ID  - garcia2024retrieval", ris_text)
+            self.assertIn("AU  - José García", ris_text)
+            self.assertIn("DO  - 10.1145/3600001.3600002", ris_text)
+            self.assertIn("ER  - ", ris_text)
+            self.assertEqual(ris_text.count("ER  - "), 4)
+
+            # Standalone RIS export directly from existing references.bib (no JSON needed).
+            (cache_dir / "search_results.json").unlink()
+            ris_path.unlink()
+            rc2 = bb.main(["--out-dir", str(out_dir), "--export-ris"])
+            self.assertEqual(rc2, 0)
+            self.assertTrue(ris_path.exists())
+            self.assertEqual(ris_path.read_text(encoding="utf-8").count("ER  - "), 4)
+
+    def test_check_links_reports_ok_broken_and_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "paper-research"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            bib_path = out_dir / "references.bib"
+            bib_path.write_text(
+                "\n\n".join(
+                    [
+                        "@article{ok2024paper,\n  title = {Good Paper},\n  year = {2024},\n  doi = {10.1000/ok}\n}",
+                        "@misc{broken2024paper,\n  title = {Dead Link Paper},\n  year = {2024},\n  url = {https://dead.example.org/404}\n}",
+                        "@misc{nolink2024paper,\n  title = {No Link Paper},\n  year = {2024}\n}",
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            def fake_probe(url: str, timeout: int = 10) -> tuple[bool, int | None, str]:
+                if "10.1000/ok" in url:
+                    return (True, 200, "OK")
+                return (False, 404, "HTTP 404: Not Found")
+
+            report = bb.check_bib_links(bib_path, probe_fn=fake_probe)
+            self.assertEqual(report["total"], 3)
+            self.assertEqual(len(report["ok"]), 1)
+            self.assertEqual(len(report["broken"]), 1)
+            self.assertEqual(len(report["missing"]), 1)
+            self.assertEqual(report["broken"][0]["cite_key"], "broken2024paper")
+            self.assertEqual(report["missing"][0]["cite_key"], "nolink2024paper")
+
+            # CLI exit code is 1 when broken/missing exist, and 0 when all pass.
+            with mock.patch.object(bb, "probe_http_link", side_effect=fake_probe):
+                rc_fail = bb.main(["--out-dir", str(out_dir), "--check-links"])
+                self.assertEqual(rc_fail, 1)
+
+            bib_path.write_text(
+                "@article{ok2024paper,\n  title = {Good Paper},\n  year = {2024},\n  doi = {10.1000/ok}\n}\n",
+                encoding="utf-8",
+            )
+            with mock.patch.object(bb, "probe_http_link", side_effect=fake_probe):
+                rc_pass = bb.main(["--out-dir", str(out_dir), "--check-links"])
+                self.assertEqual(rc_pass, 0)
+
+    def test_language_detection_and_vi_en_matrix_switching(self) -> None:
+        self.assertEqual(
+            bb.detect_language("Kiểm tra trùng ý tưởng về RAG citation verification giúp mình"),
+            "vi",
+        )
+        self.assertEqual(
+            bb.detect_language("Check novelty for retrieval augmented generation verification"),
+            "en",
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "paper-research"
+            cache_dir = out_dir / ".cache"
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            entries = self._load_fixture_entries()
+            (cache_dir / "search_results.json").write_text(
+                json.dumps(
+                    {
+                        "metadata": {"query": "retrieval augmented generation"},
+                        "papers": [e.__dict__ for e in entries],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            # 1. Explicit --lang vi renders Vietnamese headers while preserving canonical metadata.
+            rc_vi = bb.main(["--out-dir", str(out_dir), "--lang", "vi", "--export-ris"])
+            self.assertEqual(rc_vi, 0)
+            matrix_path = out_dir / "literature_matrix.md"
+            vi_text = matrix_path.read_text(encoding="utf-8")
+            self.assertIn("# Ma trận Tổng quan Tài liệu (Literature Matrix)", vi_text)
+            self.assertIn("| Chủ đề / Tag | Trích dẫn (IEEE) | Phương pháp / Đóng góp | Hạn chế | Liên quan / Độ mới |", vi_text)
+            self.assertIn("| _Chưa phân tích_ | _Chưa phân tích_ | _Chưa phân tích_ |", vi_text)
+            # Original English title & BibTeX/RIS remain canonical.
+            self.assertIn("Retrieval-Augmented Verification: Stopping 100% of Citation Hallucinations & Drift", vi_text)
+            bib_text = (out_dir / "references.bib").read_text(encoding="utf-8")
+            self.assertIn("@inproceedings{garcia2024retrieval,", bib_text)
+            ris_text = (out_dir / "papers.ris").read_text(encoding="utf-8")
+            self.assertIn("TI  - Retrieval-Augmented Verification", ris_text)
+            self.assertIn("VL  - 60", ris_text)
+
+            # Edit 1 row with Vietnamese notes + upgrade to full-text.
+            matrix_path.write_text(
+                vi_text.replace(
+                    "| _Chưa phân tích_ | _Chưa phân tích_ | _Chưa phân tích_ |",
+                    "| Kiểm chứng trích dẫn RAG | Chưa test đa ngôn ngữ | Baseline cốt lõi |",
+                    1,
+                ).replace("| `abstract-only` |", "| `full-text` |", 1),
+                encoding="utf-8",
+            )
+
+            # 2. Re-run with --lang auto preserves existing Vietnamese matrix + notes.
+            rc_auto = bb.main(["--out-dir", str(out_dir)])
+            self.assertEqual(rc_auto, 0)
+            auto_text = matrix_path.read_text(encoding="utf-8")
+            self.assertIn("# Ma trận Tổng quan Tài liệu (Literature Matrix)", auto_text)
+            garcia_auto = [ln for ln in auto_text.splitlines() if "`garcia2024retrieval`" in ln][0]
+            self.assertIn("| `full-text` |", garcia_auto)
+            self.assertIn("| Kiểm chứng trích dẫn RAG |", garcia_auto)
+
+            # 3. Switching to --lang en translates headers/untouched placeholders while keeping custom notes.
+            rc_en = bb.main(["--out-dir", str(out_dir), "--lang", "en"])
+            self.assertEqual(rc_en, 0)
+            en_text = matrix_path.read_text(encoding="utf-8")
+            self.assertIn("# Literature Matrix", en_text)
+            garcia_en = [ln for ln in en_text.splitlines() if "`garcia2024retrieval`" in ln][0]
+            self.assertIn("| `full-text` |", garcia_en)
+            self.assertIn("| Kiểm chứng trích dẫn RAG |", garcia_en)
+            self.assertIn("| _TBD_ | _TBD_ | _TBD_ |", en_text)
+
+    def test_verify_draft_citations_pass_and_fail(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "paper-research"
+            drafts_dir = out_dir / "drafts"
+            drafts_dir.mkdir(parents=True, exist_ok=True)
+            entries, _, _ = bb.deduplicate_and_merge([], self._load_fixture_entries())
+            bib_path = out_dir / "references.bib"
+            bib_path.write_text(bb.render_bibtex(entries), encoding="utf-8")
+
+            good_draft = drafts_dir / "good.tex"
+            good_draft.write_text(
+                (
+                    "Contact author@example.com for code.\n"
+                    "Prior work \\cite{garcia2024retrieval, kowalski2023bibtex} "
+                    "and \\citep[Section 2]{garcia2024retrievala} show strong results.\n"
+                ),
+                encoding="utf-8",
+            )
+            # Write a literature_matrix where garcia2024retrieval is full-text and others are abstract-only.
+            matrix_path = out_dir / "literature_matrix.md"
+            matrix_path.write_text(
+                bb.render_literature_matrix(
+                    entries,
+                    existing_notes={"garcia2024retrieval": ("full-text", "", "M", "L", "R")},
+                ),
+                encoding="utf-8",
+            )
+
+            import io as _io
+
+            stdout_buf = _io.StringIO()
+            with mock.patch.object(sys, "stdout", stdout_buf):
+                rc_pass = bb.main(["--out-dir", str(out_dir), "--verify-draft", str(good_draft)])
+            self.assertEqual(rc_pass, 0)
+            verify_out = stdout_buf.getvalue()
+            self.assertIn("[WARNING] Cited abstract-only papers (2)", verify_out)
+            self.assertIn("kowalski2023bibtex", verify_out)
+            self.assertIn("[INFO] Unused entries in references.bib (1): nguyen2021legacy", verify_out)
+
+            bad_draft = drafts_dir / "bad.tex"
+            bad_draft.write_text(
+                "As claimed in \\cite{garcia2024retrieval, hallucinated2025fake}.\n",
+                encoding="utf-8",
+            )
+            rc_fail = bb.main(["--out-dir", str(out_dir), "--verify-draft", str(bad_draft)])
+            self.assertEqual(rc_fail, 1)
+
+    def test_preprint_to_published_upgrade_logs_and_preserves_key(self) -> None:
+        import io as _io
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "My Upgrade Project" / "paper-research"
+            cache_dir = out_dir / ".cache"
+            cache_dir.mkdir(parents=True, exist_ok=True)
+
+            arxiv_recs = sp.parse_arxiv_xml((FIXTURES_DIR / "arxiv_sample.xml").read_text(encoding="utf-8"))
+            batch1_path = cache_dir / "search_results.json"
+            batch1_path.write_text(
+                json.dumps({"papers": [r.to_dict() for r in arxiv_recs]}),
+                encoding="utf-8",
+            )
+            self.assertEqual(bb.main(["--out-dir", str(out_dir)]), 0)
+
+            oa_recs = sp.parse_openalex_json(
+                json.loads((FIXTURES_DIR / "openalex_sample.json").read_text(encoding="utf-8"))
+            )
+            batch2_path = cache_dir / "published.json"
+            batch2_path.write_text(
+                json.dumps({"papers": [r.to_dict() for r in oa_recs]}),
+                encoding="utf-8",
+            )
+            stdout_buf = _io.StringIO()
+            with mock.patch.object(sys, "stdout", stdout_buf):
+                rc2 = bb.main(["--input", str(batch2_path), "--out-dir", str(out_dir)])
+            self.assertEqual(rc2, 0)
+
+            out_text = stdout_buf.getvalue()
+            self.assertIn("[upgraded preprint -> published] garcia2024retrieval:", out_text)
+            self.assertIn("Proceedings of ACL & NLP 2024", out_text)
+            self.assertIn("doi:10.1145/3600001.3600002", out_text)
+
+            bib_text = (out_dir / "references.bib").read_text(encoding="utf-8")
+            self.assertIn("@inproceedings{garcia2024retrieval,", bib_text)
+            self.assertIn("eprint = {2401.12345}", bib_text)
+
+    def test_topic_tag_and_legacy_11col_matrix_preservation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "paper-research"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            matrix_path = out_dir / "literature_matrix.md"
+
+            # Seed an 11-column legacy matrix (without Topic/Tag) + manual notes.
+            matrix_path.write_text(
+                "\n".join(
+                    [
+                        "# Literature Matrix",
+                        "",
+                        "| Cite Key | Title | Authors | Year | Venue | DOI/URL | Source Scope | IEEE Reference | Method/Contribution | Limitations | Relevance/Novelty Notes |",
+                        "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+                        '| `garcia2024retrieval` | Retrieval-Augmented Verification | José García | 2024 | arXiv | - | `full-text` | [garcia2024retrieval] J. García, "Retrieval-Augmented Verification," 2024. | Old 11-col method | Old 11-col limit | Old 11-col rel |',
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            json_path = out_dir / "tagged.json"
+            json_path.write_text(
+                json.dumps(
+                    {
+                        "papers": [
+                            {
+                                "title": "Retrieval-Augmented Verification",
+                                "authors": ["José García"],
+                                "year": 2024,
+                                "venue": "arXiv preprint",
+                                "arxiv_id": "2401.12345",
+                                "source": "arxiv",
+                                "tag": "rag-audit",
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.assertEqual(bb.main(["--input", str(json_path), "--out-dir", str(out_dir)]), 0)
+
+            upgraded_12 = matrix_path.read_text(encoding="utf-8")
+            self.assertIn("| `full-text` | rag-audit |", upgraded_12)
+            self.assertIn("| Old 11-col method | Old 11-col limit | Old 11-col rel |", upgraded_12)
+
+            # Manually append a second tag in the 12-col matrix and re-run with a different tag.
+            matrix_path.write_text(
+                upgraded_12.replace("| `full-text` | rag-audit |", "| `full-text` | rag-audit, manual-tag |"),
+                encoding="utf-8",
+            )
+            json_path.write_text(
+                json.dumps(
+                    {
+                        "papers": [
+                            {
+                                "title": "Retrieval-Augmented Verification",
+                                "authors": ["José García"],
+                                "year": 2024,
+                                "venue": "arXiv preprint",
+                                "arxiv_id": "2401.12345",
+                                "source": "arxiv",
+                                "tag": "survey-2",
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.assertEqual(bb.main(["--input", str(json_path), "--out-dir", str(out_dir)]), 0)
+            final_12 = matrix_path.read_text(encoding="utf-8")
+            self.assertIn("| `full-text` | rag-audit, manual-tag, survey-2 |", final_12)
+            self.assertIn("| Old 11-col method | Old 11-col limit | Old 11-col rel |", final_12)
+
+
+if __name__ == "__main__":
+    unittest.main()

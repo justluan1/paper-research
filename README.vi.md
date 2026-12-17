@@ -1,0 +1,355 @@
+<p align="center"><a href="README.md">English</a> | <b>Tiếng Việt</b></p>
+
+<div align="center">
+
+# `paper-research`
+
+**Biến mọi AI coding agent thành trợ lý nghiên cứu khoa học không bịa trích dẫn.**  
+*Không dependency ngoài · Không cần API key trả phí · Chạy chuẩn trên Antigravity, Claude Code, Codex CLI, Cursor & Gemini CLI.*
+
+[![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
+[![Dependencies: stdlib only](https://img.shields.io/badge/dependencies-stdlib%20only-brightgreen.svg)](#vì-sao-chọn-paper-research)
+[![Agent Skills Standard](https://img.shields.io/badge/Agent%20Skills-SKILL.md-8A2BE2.svg)](#cài-đặt-đa-ide)
+[![Tests: 27 Offline Passing](https://img.shields.io/badge/tests-27%20offline%20passing-success.svg)](#kiểm-thử--xác-minh)
+[![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](./LICENSE)
+
+[Dùng ngay](#chỉ-cần-hỏi-tự-nhiên) · [Cài đặt đa IDE](#cài-đặt-đa-ide) · [So sánh](#vì-sao-chọn-paper-research) · [Benchmark](#benchmark-thực-đo) · [Kiến trúc](#kiến-trúc-hệ-thống) · [CLI nâng cao](#hướng-dẫn-cli-nâng-cao)
+
+</div>
+
+---
+
+> **Đúc kết từ 55+ repo nghiên cứu mã nguồn mở:** `paper-research` chắt lọc các mẫu thiết kế xuất sắc nhất — và loại bỏ các lỗi phổ biến nhất — từ **55+ academic agent, MCP server, công cụ quản lý BibTeX và bộ `SKILL.md`** (xem phân tích chi tiết tại [references/benchmark_insights.md](./references/benchmark_insights.md)).
+
+---
+
+## Chỉ cần hỏi tự nhiên
+
+Bạn không cần nhớ cờ lệnh CLI, tên tag hay định dạng file. Chỉ cần gọi `/paper-research` (hoặc hỏi thẳng bằng tiếng Việt/tiếng Anh tự nhiên) — toàn bộ việc tách truy vấn, quét đa nguồn, khử trùng lặp, xuất BibTeX và kiểm chứng trích dẫn đều diễn ra tự động ở hậu trường:
+
+```text
+Bạn:
+  /paper-research Tìm giúp tôi các bài báo gần đây về kiểm chứng trích dẫn cho hệ thống RAG
+  và đánh giá xem hướng kết hợp đồ thị tri thức đã có ai làm chưa.
+```
+
+Kết quả trả lời trên khung chat **gọn gàng, dễ đọc, copy dùng ngay** (không đổ JSON thô hay bảng hàng trăm dòng làm rối màn hình):
+
+```text
+Đã tìm và lọc trùng được 18 bài báo thực tế (2023–2026) từ arXiv, OpenAlex và Crossref.
+Xu hướng chính hiện tập trung vào kiểm chứng ở mức câu/claim sau sinh văn bản; hướng dùng
+đồ thị trích dẫn nhẹ tích hợp trực tiếp vào vòng sinh còn ít công trình công bố.
+
+Top bài sát nhất:
+1. VeriCite — đề xuất cơ chế kiểm chứng nhiều bước giúp giảm trích dẫn sai trong RAG.
+   [qian2025vericite] H. Qian et al., "VeriCite: Towards Reliable Citations in
+   Retrieval-Augmented Generation via Rigorous Verification," SIGIR-AP 2025, 2025.
+2. Zero-shot Scientific Claim Verification — đánh giá khả năng dùng LLM đối chiếu claim với
+   ngữ cảnh trích dẫn khoa học.
+   [alvarez2024zero] C. Alvarez, M. Bennett, and L. L. Wang, "Zero-shot Scientific Claim
+   Verification Using LLMs and Citation Text," Workshop on Scholarly Document Processing (SDP),
+   pp. 269-276, Jan. 2024.
+...
+
+Danh sách đầy đủ và file trích dẫn đã được lưu gọn trong thư mục `paper-research/`.
+```
+
+Toàn bộ kết quả được gom gọn vào duy nhất 1 thư mục `paper-research/` trong dự án đang làm việc — **tuyệt đối không đẻ file rời ở thư mục gốc**:
+
+```text
+<your-project>/
+└── paper-research/
+    ├── literature_matrix.md   # Bảng 12 cột (metadata, Source Scope, Topic/Tag, trích dẫn IEEE, ghi chú)
+    ├── references.bib         # BibTeX sạch, khử trùng lặp, escape LaTeX (chuẩn gốc tiếng Anh)
+    ├── papers.ris             # Xuất Zotero / Mendeley định dạng RIS (tùy chọn)
+    ├── novelty_report.md      # 1 file duy nhất đánh giá độ mới & research gap (ghi đè tại chỗ)
+    ├── research_log.md        # Nhật ký truy vấn giúp tái lập quá trình tìm kiếm
+    ├── fulltext/              # Toàn văn Markdown trích từ arXiv HTML5 (thuần Python stdlib)
+    ├── pdfs/                  # PDF Open Access tải về (<cite_key>.pdf)
+    ├── drafts/                # Chỉ tạo khi bạn chủ động yêu cầu viết nháp/mục bài báo
+    └── .cache/                # JSON lưu full abstract + cache truy vấn cùng ngày
+```
+
+---
+
+## Vì sao chọn `paper-research`?
+
+Phần lớn công cụ nghiên cứu học thuật mã nguồn mở thường gặp một trong các rào cản: lỗi môi trường `pip`/Node phức tạp, bắt buộc API key trả phí, đổ toàn bộ JSON nặng vào context window, hoặc tự bịa trích dẫn khi API lỗi.
+
+| Tiêu chí | `paper-research` | PaperQA2 | `paper-search-mcp` | `K-Dense` Skills | Perplexity |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Không dependency ngoài (thuần Python stdlib)** | **Có** | Không (`pip`/LLM) | Không (MCP runtime) | Một phần | Web app |
+| **Không bắt buộc API key trả phí** | **Có** | Cần LLM API | Phần lớn | Một phần | Trả phí gói |
+| **Chuẩn mở `SKILL.md` chạy đa IDE** | **Có** | Không | Chỉ MCP | **Có** | Không |
+| **Quét đa nguồn thật (arXiv + OpenAlex + Crossref)** | **Có** | S2 / local | **Có** | Một phần | Web search |
+| **Snowballing 2 chiều (tham khảo ngược + trích dẫn xuôi)** | **Có (OpenAlex)** | Không | Không | Một phần | Không |
+| **Trích toàn văn không dependency (arXiv HTML5 -> MD)** | **Có** | Cần thư viện PDF | Cần thư viện PDF | Tool ngoài | Trích đoạn web |
+| **Tự nâng cấp preprint -> bản xuất bản + `.bib` cộng dồn** | **Có** | Không | Không | Không | Không |
+| **Kiểm chứng trích dẫn cơ học + cảnh báo `abstract-only`** | **Có** | RAG nội bộ | Không | Một phần | Không |
+| **Tự bám ngôn ngữ `vi` / `en` (giữ chuẩn `.bib`/`.ris`)** | **Có** | Chỉ qua prompt | Không | Không | Chỉ qua prompt |
+| **Unit test chạy 100% offline** | **Có (27 tests)** | Một phần | Một phần | Tùy skill | Không có |
+
+---
+
+## Benchmark thực đo
+
+Đo trực tiếp trên **Windows 11 · Python 3.15.2 · 100% stdlib** (truy vấn thực tế: `"citation verification LLM"`, `--source all --limit 5 --year-from 2023`, có thể tự kiểm chứng lại bằng `scripts/` và `tests/`):
+
+| Chỉ số đo | Kết quả thực đo | Ý nghĩa thực tế |
+| :--- | :---: | :--- |
+| **Dung lượng context của `SKILL.md`** | **72 dòng · ~1,738 tokens** | Progressive disclosure giữ chi phí nạp skill rất thấp; chỉ đọc `references/` khi cần. |
+| **Giảm token stdout so với JSON đầy đủ** | **622 tok vs. 7,383 tok (-91.6%)** | Stdout chỉ in gọn 1 dòng/bài, còn toàn bộ abstract giữ nguyên trong `.cache/` cho script. |
+| **Truy vấn live 3 nguồn (lần đầu / cold)** | **4.69 giây** | Retry/backoff thông minh, cô lập lỗi từng nguồn, không cần API key trả phí. |
+| **Truy vấn lặp lại cùng ngày (warm cache)** | **0.198 giây (nhanh hơn 23.7×)** | Tránh rate-limit và tăng tốc rõ rệt khi lặp lại các vòng lọc tài liệu. |
+| **Dedupe + BibTeX + Matrix 12 cột + IEEE + RIS** | **0.186 giây** | Gộp cộng dồn tức thì, bảo toàn ghi chú tay, `Topic/Tag` và `cite_key` cũ. |
+| **Trích toàn văn arXiv HTML5 (`--fetch-fulltext`)** | **26–49 KB Markdown sạch/bài** | Trích trực tiếp tiêu đề mục & công thức LaTeX `<math alttext>` bằng `html.parser` thuần stdlib. |
+| **Bộ unit test offline (`unittest`)** | **27/27 pass · 0.15–0.58 giây** | Fixture XML/JSON ổn định, chạy CI đồng nhất trên Linux, Windows và macOS. |
+
+---
+
+## Cài đặt đa IDE
+
+`paper-research` tuân thủ chuẩn mở **Agent Skills (`SKILL.md`)**, cho phép bạn cài chỉ bằng **1 dòng lệnh cho Antigravity**, hoặc clone một lần để liên kết dùng chung trên **Claude Code, OpenAI Codex CLI, Cursor và Gemini CLI**.
+
+### Cài nhanh cho Antigravity
+
+#### Lựa chọn 1 — Cài đặt 1 dòng *(Khuyên dùng)*
+
+- **Windows (PowerShell):**
+  ```powershell
+  irm https://raw.githubusercontent.com/justluan1/paper-research/main/install.ps1 | iex
+  ```
+- **macOS / Linux:**
+  ```bash
+  curl -sSL https://raw.githubusercontent.com/justluan1/paper-research/main/install.sh | bash
+  ```
+
+#### Lựa chọn 2 — Git Clone trực tiếp
+
+- **macOS / Linux:**
+  ```bash
+  git clone https://github.com/justluan1/paper-research.git "$HOME/.gemini/config/skills/paper-research"
+  ```
+- **Windows (`cmd`):**
+  ```cmd
+  git clone https://github.com/justluan1/paper-research.git "%USERPROFILE%\.gemini\config\skills\paper-research"
+  ```
+
+#### Cập nhật phiên bản mới
+
+- Nếu cài theo **Lựa chọn 1**: chạy lại đúng lệnh cài 1 dòng ở trên.
+- Nếu cài theo **Lựa chọn 2**: chạy `git pull` ngay bên trong thư mục skill `paper-research`.
+- Sau khi cập nhật, **khởi động lại Antigravity** để nạp phiên bản mới.
+
+---
+
+### Bảng đường dẫn theo từng AI Agent / IDE
+
+| AI Agent / IDE | Đường dẫn Global (toàn máy) | Đường dẫn theo Project | Cách gọi |
+| :--- | :--- | :--- | :--- |
+| **Google Antigravity** | `~/.gemini/config/skills/paper-research` *(hoặc `~/.antigravity/skills/paper-research`)* | `.agents/skills/paper-research` | `/paper-research` |
+| **Claude Code** | `~/.claude/skills/paper-research` | `.claude/skills/paper-research` | `/paper-research` |
+| **OpenAI Codex CLI** | `~/.codex/skills/paper-research` | `.agents/skills/paper-research` hoặc `.codex/skills/` | `$paper-research` / tự động |
+| **Cursor** | `~/.cursor/skills/paper-research` | `.cursor/skills/paper-research` hoặc `.agents/skills/` | `/paper-research` / tự động |
+| **Gemini CLI** | `~/.gemini/skills/paper-research` | `.gemini/skills/paper-research` | Tự động / gọi skill |
+
+<details>
+<summary><b>Liên kết 1 bản clone dùng chung nhiều IDE (Windows PowerShell — Junction)</b></summary>
+
+Clone 1 lần về thư mục bất kỳ (ví dụ `C:\path\to\paper-research`), rồi tạo junction tới các IDE bạn dùng:
+
+```powershell
+$REPO = "C:\path\to\paper-research"
+
+# Google Antigravity
+New-Item -ItemType Directory -Force "$env:USERPROFILE\.gemini\config\skills" | Out-Null
+cmd /c mklink /J "$env:USERPROFILE\.gemini\config\skills\paper-research" "$REPO"
+
+# Claude Code
+New-Item -ItemType Directory -Force "$env:USERPROFILE\.claude\skills" | Out-Null
+cmd /c mklink /J "$env:USERPROFILE\.claude\skills\paper-research" "$REPO"
+
+# OpenAI Codex CLI
+New-Item -ItemType Directory -Force "$env:USERPROFILE\.codex\skills" | Out-Null
+cmd /c mklink /J "$env:USERPROFILE\.codex\skills\paper-research" "$REPO"
+
+# Cursor
+New-Item -ItemType Directory -Force "$env:USERPROFILE\.cursor\skills" | Out-Null
+cmd /c mklink /J "$env:USERPROFILE\.cursor\skills\paper-research" "$REPO"
+```
+
+</details>
+
+<details>
+<summary><b>Liên kết 1 bản clone dùng chung nhiều IDE (macOS / Linux — Symlink)</b></summary>
+
+```bash
+REPO="$HOME/projects/paper-research"
+git clone https://github.com/justluan1/paper-research.git "$REPO"
+
+# Google Antigravity
+mkdir -p ~/.gemini/config/skills
+ln -sfn "$REPO" ~/.gemini/config/skills/paper-research
+
+# Claude Code
+mkdir -p ~/.claude/skills
+ln -sfn "$REPO" ~/.claude/skills/paper-research
+
+# OpenAI Codex CLI
+mkdir -p ~/.codex/skills
+ln -sfn "$REPO" ~/.codex/skills/paper-research
+
+# Cursor
+mkdir -p ~/.cursor/skills
+ln -sfn "$REPO" ~/.cursor/skills/paper-research
+```
+
+</details>
+
+<details>
+<summary><b>Cài cục bộ theo Project (chia sẻ chung qua Git cho cả nhóm)</b></summary>
+
+```bash
+# Dùng chung cho Antigravity, Codex CLI và Cursor
+mkdir -p .agents/skills
+git clone https://github.com/justluan1/paper-research.git .agents/skills/paper-research
+
+# Hoặc cài riêng cho Claude Code theo project
+mkdir -p .claude/skills
+cp -R .agents/skills/paper-research .claude/skills/paper-research
+```
+
+</details>
+
+### Biến môi trường tùy chọn (không bắt buộc)
+
+Mọi tính năng đều chạy ngay mà không cần key. Nếu chạy khảo sát quy mô lớn, bạn có thể đặt thêm:
+- `PAPER_RESEARCH_EMAIL` — bổ sung `mailto:` vào header `User-Agent` để vào polite pool của Crossref.
+- `OPENALEX_API_KEY` — API key miễn phí của OpenAlex để nâng hạn mức truy vấn mỗi ngày.
+
+---
+
+## Kiến trúc hệ thống
+
+```mermaid
+flowchart LR
+    U["Prompt tự nhiên (/paper-research)"] --> A["Agent Reasoning (SKILL.md · 72 dòng)"]
+    A -->|"1. Tự suy luận truy vấn & bộ lọc"| S["scripts/search_papers.py"]
+    S -->|"Atom XML"| ARX["arXiv API"]
+    S -->|"REST JSON + snowball"| OAX["OpenAlex API"]
+    S -->|"REST JSON + polite UA"| CRF["Crossref API"]
+    ARX & OAX & CRF -->|"Cache cùng ngày + full abstract"| RAW["paper-research/.cache/search_results.json"]
+    S -->|"--fetch-fulltext (arXiv HTML5)"| FT["paper-research/fulltext/<key>.md"]
+    S -->|"--fetch-pdf (OA fallback)"| PDF["paper-research/pdfs/<key>.pdf"]
+    S -->|"Tự động ghi nối"| LOG["paper-research/research_log.md"]
+    RAW --> B["scripts/build_bib.py"]
+    B -->|"Dedupe + Preprint->Published + Escape"| BIB["paper-research/references.bib"]
+    B -->|"--export-ris"| RIS["paper-research/papers.ris"]
+    B -->|"12 cột + Source Scope + IEEE + Ghi chú"| MAT["paper-research/literature_matrix.md"]
+    BIB & MAT --> A
+    A -->|"2. Novelty Report tại chỗ"| NOV["paper-research/novelty_report.md"]
+    A -->|"3. Soạn thảo theo yêu cầu"| DRF["paper-research/drafts/*.tex / *.md"]
+    DRF -->|"4. --verify-draft & --check-links"| B
+```
+
+### Cơ chế chống Hallucination 2 tầng
+
+1. **Tầng quy tắc & kiểm soát phạm vi nguồn (`SKILL.md` + `references/paper_outline.md`):**
+   - Quy tắc trích dẫn đóng: mọi `\cite{...}` hoặc `[@key]` bắt buộc tồn tại trong `paper-research/references.bib`.
+   - Kỷ luật `Source Scope`: mặc định là `abstract-only` (chỉ nâng lên `full-text` sau khi đọc `fulltext/<key>.md` hoặc `pdfs/<key>.pdf`). Với bài `abstract-only`, chỉ nhận xét chủ đề, phạm vi và hướng tiếp cận — tuyệt đối không suy diễn số liệu thí nghiệm chi tiết.
+   - Trích dẫn IEEE chỉ dùng metadata thật: thiếu `vol.`, `no.`, `pp.` hay tháng thì bỏ qua sạch sẽ, không đoán.
+2. **Tầng kiểm chứng cơ học (`scripts/build_bib.py`):**
+   - `--verify-draft` quét toàn bộ khóa trích dẫn LaTeX/Markdown đối chiếu với `references.bib` (trả mã lỗi `1` nếu có khóa bịa/thiếu), đồng thời cảnh báo bài trích dẫn đang ở `abstract-only` và liệt kê entry chưa sử dụng.
+   - `--check-links` kiểm tra trạng thái sống/chết của DOI/URL bằng HTTP `HEAD` (tự fallback `GET` 1-byte khi gặp `HTTP 405`).
+
+---
+
+## Hướng dẫn CLI nâng cao
+
+Cả 2 script đều có thể chạy độc lập trực tiếp từ terminal hoặc CI mà không cần agent.
+
+<details>
+<summary><b>Mở rộng để xem các lệnh CLI đầy đủ (`search_papers.py` & `build_bib.py`)</b></summary>
+
+```powershell
+# 1. Tìm kiếm đa nguồn + lọc năm/trích dẫn + gắn tag + trích toàn văn arXiv HTML5
+python "scripts/search_papers.py" `
+  --query "retrieval augmented generation citation verification" `
+  --source all `
+  --limit 8 `
+  --year-from 2022 `
+  --min-citations 5 `
+  --tag "rag-audit" `
+  --fetch-fulltext
+
+# 2. Snowballing 2 chiều (tham khảo ngược + trích dẫn xuôi) từ DOI hoặc OpenAlex ID (W...)
+python "scripts/search_papers.py" `
+  --snowball "10.18653/v1/2024.sdp-1.25" `
+  --limit 8 `
+  --tag "rag-snowball" `
+  --append
+
+# 3. Tùy chọn tải PDF Open Access dự phòng & ép bỏ qua cache cùng ngày
+python "scripts/search_papers.py" `
+  --query "citation hallucination detection" `
+  --fetch-pdf --no-cache --append
+
+# 4. Khử trùng lặp, nâng cấp preprint -> published, cập nhật bảng (--lang vi|en|auto) & xuất RIS cho Zotero
+python "scripts/build_bib.py" --lang vi --export-ris
+
+# 5. Kiểm tra link DOI/URL trong paper-research/references.bib
+python "scripts/build_bib.py" --check-links
+
+# 6. Kiểm chứng bản thảo LaTeX/Markdown (khóa thiếu + cảnh báo abstract-only + entry chưa dùng)
+python "scripts/build_bib.py" --verify-draft "paper-research/drafts/related_work.tex"
+```
+
+</details>
+
+---
+
+## Kiểm thử & Xác minh
+
+Toàn bộ **27 unit test** chạy **100% offline** bằng fixture XML/JSON và được kiểm tra tự động qua GitHub Actions trên **Ubuntu, Windows và macOS** với Python **3.10, 3.12 và 3.13** ([.github/workflows/test.yml](./.github/workflows/test.yml)):
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+### Cấu trúc Repository
+
+```text
+paper-research/
+├── SKILL.md                          # Định nghĩa skill gọn 72 dòng (Antigravity / Claude / Codex / Cursor)
+├── README.md                         # Tài liệu tiếng Anh (mặc định)
+├── README.vi.md                      # Tài liệu tiếng Việt
+├── install.ps1                       # Script cài đặt 1 dòng cho Windows PowerShell
+├── install.sh                        # Script cài đặt 1 dòng cho macOS / Linux
+├── LICENSE                           # Giấy phép MIT
+├── .github/workflows/test.yml        # CI đa nền tảng (Linux / Windows / macOS)
+├── scripts/
+│   ├── _common.py                    # Hàm chuẩn hóa, User-Agent & sinh cite_key dùng chung
+│   ├── search_papers.py              # arXiv / OpenAlex / Crossref + snowball + cache + HTML5 fulltext + PDF
+│   └── build_bib.py                  # Dedupe, nâng cấp preprint, BibTeX/RIS/IEEE, matrix, kiểm tra link & bản thảo
+├── references/
+│   ├── benchmark_insights.md         # Tổng hợp tinh hoa từ 55+ repo nghiên cứu mã nguồn mở
+│   └── paper_outline.md              # Mẫu novelty report, khung bài báo học thuật & checklist trước khi nộp
+└── tests/
+    ├── fixtures/                     # Dữ liệu mẫu offline (arXiv XML, OpenAlex JSON, Crossref JSON)
+    ├── test_search_papers.py         # Unit test parser, bộ lọc, snowball, cache, HTML5 fulltext, PDF & CLI
+    └── test_build_bib.py             # Unit test dedupe, nâng cấp preprint, BibTeX, RIS, IEEE, --lang, link & draft
+```
+
+---
+
+## Hạn chế cần lưu ý
+
+- **Toàn văn HTML5 chỉ áp dụng cho bài arXiv mới:** Các bài arXiv cũ hoặc bài bị paywall trên tạp chí thương mại sẽ chuyển sang tải PDF mở (`--fetch-pdf` nếu có) hoặc giữ nhãn `abstract-only` để tránh suy diễn sai.
+- **Chặn bot ở một số nhà xuất bản khi chạy `--check-links`:** Một số cổng như ACM Digital Library có thể trả `HTTP 403` với request tự động dù DOI mở bình thường trên trình duyệt — nên mở kiểm tra thủ công các link `403` trước khi xóa.
+- **Hạn mức ẩn danh của OpenAlex:** Chạy không key chia sẻ hạn mức ngày theo IP; cache cùng ngày đã giảm mạnh số lần gọi lặp, và có thể đặt `OPENALEX_API_KEY` miễn phí nếu chạy khảo sát quy mô lớn.
+
+---
+
+## Giấy phép
+
+Phát hành theo giấy phép [MIT License](./LICENSE).
