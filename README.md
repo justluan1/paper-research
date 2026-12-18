@@ -171,36 +171,25 @@ npx skills add justluan1/paper-research
 
 | AI Agent / IDE | Global Skill Path | Project-Local Path | Trigger |
 | :--- | :--- | :--- | :--- |
-| **Google Antigravity** | `~/.gemini/config/skills/paper-research` *(or `~/.antigravity/skills/paper-research`)* | `.agents/skills/paper-research` | `/paper-research` |
+| **Google Antigravity** | `~/.gemini/config/skills/paper-research` | `.agents/skills/paper-research` | `/paper-research` |
 | **Claude Code** | `~/.claude/skills/paper-research` | `.claude/skills/paper-research` | `/paper-research` |
 | **OpenAI Codex CLI** | `~/.codex/skills/paper-research` | `.agents/skills/paper-research` or `.codex/skills/` | `$paper-research` / auto |
 | **Cursor** | `~/.cursor/skills/paper-research` | `.cursor/skills/paper-research` or `.agents/skills/` | `/paper-research` / auto |
 | **Gemini CLI** | `~/.gemini/skills/paper-research` | `.gemini/skills/paper-research` | Auto / skill prompt |
 
 <details>
-<summary><b>Link One Local Clone Across Multiple IDEs (Windows PowerShell — Junctions)</b></summary>
+<summary><b>Install Across Multiple IDEs on Windows (PowerShell — Real Directories)</b></summary>
 
-Clone once to any folder (e.g. `C:\path\to\paper-research`), then link to every agent you use:
+> **Windows Note for Antigravity:** Do **not** use NTFS Junctions (`mklink /J`) inside `~/.gemini/config/skills/` — Antigravity's Windows directory scanner skips reparse points/junctions, which prevents `/paper-research` from appearing in the `/` menu. Use the installer below (creates real directories everywhere) or a direct `git clone`.
 
 ```powershell
-$REPO = "C:\path\to\paper-research"
-
-# Google Antigravity
-New-Item -ItemType Directory -Force "$env:USERPROFILE\.gemini\config\skills" | Out-Null
-cmd /c mklink /J "$env:USERPROFILE\.gemini\config\skills\paper-research" "$REPO"
-
-# Claude Code
-New-Item -ItemType Directory -Force "$env:USERPROFILE\.claude\skills" | Out-Null
-cmd /c mklink /J "$env:USERPROFILE\.claude\skills\paper-research" "$REPO"
-
-# OpenAI Codex CLI
-New-Item -ItemType Directory -Force "$env:USERPROFILE\.codex\skills" | Out-Null
-cmd /c mklink /J "$env:USERPROFILE\.codex\skills\paper-research" "$REPO"
-
-# Cursor
-New-Item -ItemType Directory -Force "$env:USERPROFILE\.cursor\skills" | Out-Null
-cmd /c mklink /J "$env:USERPROFILE\.cursor\skills\paper-research" "$REPO"
+# Install real copies across Antigravity, Claude Code, Codex CLI, Cursor & Gemini CLI:
+git clone https://github.com/justluan1/paper-research.git "$env:TEMP\paper-research-setup"
+& "$env:TEMP\paper-research-setup\install.ps1" --ide all
+Remove-Item -Recurse -Force "$env:TEMP\paper-research-setup"
 ```
+
+*(If you are developing locally on Windows and want Antigravity to load your working folder without cloning, you can also declare it in `%USERPROFILE%\.gemini\config\skills.json` using Antigravity's `entries` schema, or simply re-run `.\install.ps1` after pushing.)*
 
 </details>
 

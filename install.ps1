@@ -60,3 +60,7 @@ foreach ($relative in $IdePaths[$Ide]) {
     git clone --depth 1 $RepoUrl $target
     if ($LASTEXITCODE -ne 0) { throw "git clone failed with exit code $LASTEXITCODE." }
 }
+
+if (-not $Uninstall) {
+    Write-Host "Done! Restart your IDE/agent (e.g. Antigravity) to load /paper-research." -ForegroundColor Green
+}

@@ -171,36 +171,25 @@ npx skills add justluan1/paper-research
 
 | AI Agent / IDE | Đường dẫn Global (toàn máy) | Đường dẫn theo Project | Cách gọi |
 | :--- | :--- | :--- | :--- |
-| **Google Antigravity** | `~/.gemini/config/skills/paper-research` *(hoặc `~/.antigravity/skills/paper-research`)* | `.agents/skills/paper-research` | `/paper-research` |
+| **Google Antigravity** | `~/.gemini/config/skills/paper-research` | `.agents/skills/paper-research` | `/paper-research` |
 | **Claude Code** | `~/.claude/skills/paper-research` | `.claude/skills/paper-research` | `/paper-research` |
 | **OpenAI Codex CLI** | `~/.codex/skills/paper-research` | `.agents/skills/paper-research` hoặc `.codex/skills/` | `$paper-research` / tự động |
 | **Cursor** | `~/.cursor/skills/paper-research` | `.cursor/skills/paper-research` hoặc `.agents/skills/` | `/paper-research` / tự động |
 | **Gemini CLI** | `~/.gemini/skills/paper-research` | `.gemini/skills/paper-research` | Tự động / gọi skill |
 
 <details>
-<summary><b>Liên kết 1 bản clone dùng chung nhiều IDE (Windows PowerShell — Junction)</b></summary>
+<summary><b>Cài đặt đa IDE trên Windows (PowerShell — Thư mục thật, không dùng Junction)</b></summary>
 
-Clone 1 lần về thư mục bất kỳ (ví dụ `C:\path\to\paper-research`), rồi tạo junction tới các IDE bạn dùng:
+> **Lưu ý cho Antigravity trên Windows:** **Không** dùng NTFS Junction (`mklink /J`) trong `~/.gemini/config/skills/` — bộ quét thư mục trên Windows của Antigravity bỏ qua reparse point/junction nên `/paper-research` sẽ không hiện trong menu `/`. Hãy dùng bộ cài dưới đây (tạo thư mục thật sạch 100%) hoặc `git clone` trực tiếp.
 
 ```powershell
-$REPO = "C:\path\to\paper-research"
-
-# Google Antigravity
-New-Item -ItemType Directory -Force "$env:USERPROFILE\.gemini\config\skills" | Out-Null
-cmd /c mklink /J "$env:USERPROFILE\.gemini\config\skills\paper-research" "$REPO"
-
-# Claude Code
-New-Item -ItemType Directory -Force "$env:USERPROFILE\.claude\skills" | Out-Null
-cmd /c mklink /J "$env:USERPROFILE\.claude\skills\paper-research" "$REPO"
-
-# OpenAI Codex CLI
-New-Item -ItemType Directory -Force "$env:USERPROFILE\.codex\skills" | Out-Null
-cmd /c mklink /J "$env:USERPROFILE\.codex\skills\paper-research" "$REPO"
-
-# Cursor
-New-Item -ItemType Directory -Force "$env:USERPROFILE\.cursor\skills" | Out-Null
-cmd /c mklink /J "$env:USERPROFILE\.cursor\skills\paper-research" "$REPO"
+# Cài thư mục thật cho cả Antigravity, Claude Code, Codex CLI, Cursor & Gemini CLI:
+git clone https://github.com/justluan1/paper-research.git "$env:TEMP\paper-research-setup"
+& "$env:TEMP\paper-research-setup\install.ps1" --ide all
+Remove-Item -Recurse -Force "$env:TEMP\paper-research-setup"
 ```
+
+*(Nếu bạn đang phát triển local trên Windows, hãy chạy lại `.\install.ps1` sau khi push, hoặc khai báo thư mục dev trong `%USERPROFILE%\.gemini\config\skills.json` theo chuẩn của Antigravity.)*
 
 </details>
 

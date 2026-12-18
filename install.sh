@@ -65,3 +65,7 @@ for relative in "${IDE_PATHS[@]}"; do
   echo "Installing paper-research -> $target"
   git clone --depth 1 "$REPO_URL" "$target"
 done
+
+if [ "$UNINSTALL" = false ]; then
+  echo "Done! Restart your IDE/agent (e.g. Antigravity) to load /paper-research."
+fi
