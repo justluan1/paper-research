@@ -16,7 +16,7 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
 [![Dependencies: stdlib only](https://img.shields.io/badge/dependencies-stdlib%20only-brightgreen.svg)](#vì-sao-chọn-paper-research)
 [![Agent Skills Standard](https://img.shields.io/badge/Agent%20Skills-SKILL.md-8A2BE2.svg)](#cài-đặt-đa-ide)
-[![Tests: 27 Offline Passing](https://img.shields.io/badge/tests-27%20offline%20passing-success.svg)](#kiểm-thử--xác-minh)
+[![Tests: 56 Offline Passing](https://img.shields.io/badge/tests-56%20offline%20passing-success.svg)](#kiểm-thử--xác-minh)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](./LICENSE)
 
 [Dùng ngay](#chỉ-cần-hỏi-tự-nhiên) · [Cài đặt đa IDE](#cài-đặt-đa-ide) · [So sánh](#vì-sao-chọn-paper-research) · [Benchmark](#benchmark-thực-đo) · [Kiến trúc](#kiến-trúc-hệ-thống) · [CLI nâng cao](#hướng-dẫn-cli-nâng-cao)
@@ -65,7 +65,7 @@ Toàn bộ kết quả được gom gọn vào duy nhất 1 thư mục `paper-re
 ```text
 <your-project>/
 └── paper-research/
-    ├── literature_matrix.md   # Bảng 12 cột (metadata, Source Scope, Topic/Tag, trích dẫn IEEE, ghi chú)
+    ├── literature_matrix.md   # Bảng 13 cột, có Rank / Quartile
     ├── references.bib         # BibTeX sạch, khử trùng lặp, escape LaTeX (chuẩn gốc tiếng Anh)
     ├── papers.ris             # Xuất Zotero / Mendeley định dạng RIS (tùy chọn)
     ├── novelty_report.md      # 1 file duy nhất đánh giá độ mới & research gap (ghi đè tại chỗ)
@@ -93,7 +93,7 @@ Phần lớn công cụ nghiên cứu học thuật mã nguồn mở thường g
 | **Tự nâng cấp preprint -> bản xuất bản + `.bib` cộng dồn** | **Có** | Không | Không | Không | Không |
 | **Kiểm chứng trích dẫn cơ học + cảnh báo `abstract-only`** | **Có** | RAG nội bộ | Không | Một phần | Không |
 | **Tự bám ngôn ngữ `vi` / `en` (giữ chuẩn `.bib`/`.ris`)** | **Có** | Chỉ qua prompt | Không | Không | Chỉ qua prompt |
-| **Unit test chạy 100% offline** | **Có (27 tests)** | Một phần | Một phần | Tùy skill | Không có |
+| **Unit test chạy 100% offline** | **Có (56 tests)** | Một phần | Một phần | Tùy skill | Không có |
 
 ---
 
@@ -103,11 +103,11 @@ Phần lớn công cụ nghiên cứu học thuật mã nguồn mở thường g
 
 | Chỉ số đo | Kết quả thực đo | Ý nghĩa thực tế |
 | :--- | :---: | :--- |
-| **Dung lượng context của `SKILL.md`** | **72 dòng · ~1,738 tokens** | Progressive disclosure giữ chi phí nạp skill rất thấp; chỉ đọc `references/` khi cần. |
+| **Dung lượng context của `SKILL.md`** | **73 dòng** | Progressive disclosure giữ chi phí nạp skill rất thấp; chỉ đọc `references/` khi cần. |
 | **Giảm token stdout so với JSON đầy đủ** | **622 tok vs. 7,383 tok (-91.6%)** | Stdout chỉ in gọn 1 dòng/bài, còn toàn bộ abstract giữ nguyên trong `.cache/` cho script. |
 | **Truy vấn live 3 nguồn (lần đầu / cold)** | **4.69 giây** | Retry/backoff thông minh, cô lập lỗi từng nguồn, không cần API key trả phí. |
 | **Truy vấn lặp lại cùng ngày (warm cache)** | **0.198 giây (nhanh hơn 23.7×)** | Tránh rate-limit và tăng tốc rõ rệt khi lặp lại các vòng lọc tài liệu. |
-| **Dedupe + BibTeX + Matrix 12 cột + IEEE + RIS** | **0.186 giây** | Gộp cộng dồn tức thì, bảo toàn ghi chú tay, `Topic/Tag` và `cite_key` cũ. |
+| **Dedupe + BibTeX + Matrix 13 cột + IEEE + RIS** | **0.186 giây** | Gộp cộng dồn, giữ ghi chú tay, `cite_key` và xếp hạng đã xác minh. |
 | **Trích toàn văn arXiv HTML5 (`--fetch-fulltext`)** | **26–49 KB Markdown sạch/bài** | Trích trực tiếp tiêu đề mục & công thức LaTeX `<math alttext>` bằng `html.parser` thuần stdlib. |
 | **Bộ unit test offline (`unittest`)** | **27/27 pass · 0.15–0.58 giây** | Fixture XML/JSON ổn định, chạy CI đồng nhất trên Linux, Windows và macOS. |
 
@@ -129,6 +129,12 @@ Phần lớn công cụ nghiên cứu học thuật mã nguồn mở thường g
   ```bash
   curl -sSL https://raw.githubusercontent.com/justluan1/paper-research/main/install.sh | bash
   ```
+- Chọn một hoặc nhiều IDE với `--ide antigravity|claude|codex|cursor|gemini|all`; thêm `--uninstall` để gỡ:
+  ```bash
+  bash install.sh --ide all
+  bash install.sh --ide all --uninstall
+  ```
+- PowerShell: chạy `.\install.ps1 --ide all` (hoặc thêm `--uninstall`).
 
 #### Lựa chọn 2 — Git Clone trực tiếp
 
@@ -239,7 +245,7 @@ Mọi tính năng đều chạy ngay mà không cần key. Nếu chạy khảo s
 
 ```mermaid
 flowchart LR
-    U["Prompt tự nhiên (/paper-research)"] --> A["Agent Reasoning (SKILL.md · 72 dòng)"]
+    U["Prompt tự nhiên (/paper-research)"] --> A["Agent Reasoning (SKILL.md · 73 dòng)"]
     A -->|"1. Tự suy luận truy vấn & bộ lọc"| S["scripts/search_papers.py"]
     S -->|"Atom XML"| ARX["arXiv API"]
     S -->|"REST JSON + snowball"| OAX["OpenAlex API"]
@@ -251,7 +257,7 @@ flowchart LR
     RAW --> B["scripts/build_bib.py"]
     B -->|"Dedupe + Preprint->Published + Escape"| BIB["paper-research/references.bib"]
     B -->|"--export-ris"| RIS["paper-research/papers.ris"]
-    B -->|"12 cột + Source Scope + IEEE + Ghi chú"| MAT["paper-research/literature_matrix.md"]
+    B -->|"13 cột + Rank/Quartile + Source Scope + Trích dẫn"| MAT["paper-research/literature_matrix.md"]
     BIB & MAT --> A
     A -->|"2. Novelty Report tại chỗ"| NOV["paper-research/novelty_report.md"]
     A -->|"3. Soạn thảo theo yêu cầu"| DRF["paper-research/drafts/*.tex / *.md"]
@@ -262,10 +268,11 @@ flowchart LR
 
 1. **Tầng quy tắc & kiểm soát phạm vi nguồn (`SKILL.md` + `references/paper_outline.md`):**
    - Quy tắc trích dẫn đóng: mọi `\cite{...}` hoặc `[@key]` bắt buộc tồn tại trong `paper-research/references.bib`.
-   - Kỷ luật `Source Scope`: mặc định là `abstract-only` (chỉ nâng lên `full-text` sau khi đọc `fulltext/<key>.md` hoặc `pdfs/<key>.pdf`). Với bài `abstract-only`, chỉ nhận xét chủ đề, phạm vi và hướng tiếp cận — tuyệt đối không suy diễn số liệu thí nghiệm chi tiết.
-   - Trích dẫn IEEE chỉ dùng metadata thật: thiếu `vol.`, `no.`, `pp.` hay tháng thì bỏ qua sạch sẽ, không đoán.
+   - `Source Scope`: mặc định `abstract-only`, thành `pdf-ready` sau khi tải PDF và `full-text` sau khi trích arXiv HTML5 hoặc xác nhận đã đọc.
+   - Xếp hạng dùng danh sách CORE 2023 nhúng và percentile OpenAlex tường minh; dữ liệu thiếu/chưa xác minh và arXiv preprint luôn là `None`.
+   - Hỗ trợ kiểu trích dẫn IEEE (mặc định), APA và ACM; thiếu metadata sẽ được bỏ qua, không đoán.
 2. **Tầng kiểm chứng cơ học (`scripts/build_bib.py`):**
-   - `--verify-draft` quét toàn bộ khóa trích dẫn LaTeX/Markdown đối chiếu với `references.bib` (trả mã lỗi `1` nếu có khóa bịa/thiếu), đồng thời cảnh báo bài trích dẫn đang ở `abstract-only` và liệt kê entry chưa sử dụng.
+   - `--verify-draft` kiểm tra citation LaTeX/Pandoc và cảnh báo nguồn chưa đọc; `--prune-bib <draft>` chỉ xuất tài liệu được trích dẫn vào `references_submission.bib`.
    - `--check-links` kiểm tra trạng thái sống/chết của DOI/URL bằng HTTP `HEAD` (tự fallback `GET` 1-byte khi gặp `HTTP 405`).
 
 ---
@@ -288,9 +295,9 @@ python "scripts/search_papers.py" `
   --tag "rag-audit" `
   --fetch-fulltext
 
-# 2. Snowballing 2 chiều (tham khảo ngược + trích dẫn xuôi) từ DOI hoặc OpenAlex ID (W...)
+# 2. Snowballing 2 chiều từ DOI, OpenAlex ID (W...) hoặc arXiv ID
 python "scripts/search_papers.py" `
-  --snowball "10.18653/v1/2024.sdp-1.25" `
+  --snowball "arXiv:2401.12345" `
   --limit 8 `
   --tag "rag-snowball" `
   --append
@@ -298,16 +305,21 @@ python "scripts/search_papers.py" `
 # 3. Tùy chọn tải PDF Open Access dự phòng & ép bỏ qua cache cùng ngày
 python "scripts/search_papers.py" `
   --query "citation hallucination detection" `
-  --fetch-pdf --no-cache --append
+  --fetch-pdf --cache-ttl 7 --append
 
-# 4. Khử trùng lặp, nâng cấp preprint -> published, cập nhật bảng (--lang vi|en|auto) & xuất RIS cho Zotero
-python "scripts/build_bib.py" --lang vi --export-ris
+# 4. Kiểm tra kết nối API hoặc xóa cache
+python "scripts/search_papers.py" --doctor
+python "scripts/search_papers.py" --clear-cache
 
-# 5. Kiểm tra link DOI/URL trong paper-research/references.bib
+# 5. Khử trùng lặp, chọn kiểu trích dẫn (--style ieee|apa|acm) & xuất RIS
+python "scripts/build_bib.py" --lang vi --style apa --export-ris
+
+# 6. Kiểm tra link DOI/URL trong paper-research/references.bib
 python "scripts/build_bib.py" --check-links
 
-# 6. Kiểm chứng bản thảo LaTeX/Markdown (khóa thiếu + cảnh báo abstract-only + entry chưa dùng)
+# 7. Kiểm chứng hoặc chỉ giữ các tài liệu được trích dẫn trong bản thảo
 python "scripts/build_bib.py" --verify-draft "paper-research/drafts/related_work.tex"
+python "scripts/build_bib.py" --prune-bib "paper-research/drafts/related_work.tex"
 ```
 
 </details>
@@ -316,7 +328,7 @@ python "scripts/build_bib.py" --verify-draft "paper-research/drafts/related_work
 
 ## Kiểm thử & Xác minh
 
-Toàn bộ **27 unit test** chạy **100% offline** bằng fixture XML/JSON và được kiểm tra tự động qua GitHub Actions trên **Ubuntu, Windows và macOS** với Python **3.10, 3.12 và 3.13** ([.github/workflows/test.yml](./.github/workflows/test.yml)):
+Toàn bộ **56 unit test** chạy **100% offline** bằng fixture XML/JSON và được kiểm tra tự động qua GitHub Actions trên **Ubuntu, Windows và macOS** với Python **3.9, 3.10, 3.12 và 3.13** ([.github/workflows/test.yml](./.github/workflows/test.yml)):
 
 ```bash
 python -m unittest discover -s tests -v
@@ -326,18 +338,22 @@ python -m unittest discover -s tests -v
 
 ```text
 paper-research/
-├── SKILL.md                          # Định nghĩa skill gọn 72 dòng (Antigravity / Claude / Codex / Cursor)
+├── SKILL.md                          # Định nghĩa skill gọn 73 dòng (Antigravity / Claude / Codex / Cursor)
 ├── README.md                         # Tài liệu tiếng Anh (mặc định)
 ├── README.vi.md                      # Tài liệu tiếng Việt
+├── CHANGELOG.md                      # Lịch sử phiên bản
+├── CONTRIBUTING.md                   # Quy tắc zero-dependency và test offline
 ├── install.ps1                       # Script cài đặt 1 dòng cho Windows PowerShell
 ├── install.sh                        # Script cài đặt 1 dòng cho macOS / Linux
 ├── LICENSE                           # Giấy phép MIT
 ├── assets/                           # Banner SVG halftone tự đổi Dark/Light mode
 ├── .github/workflows/test.yml        # CI đa nền tảng (Linux / Windows / macOS)
+├── .github/ISSUE_TEMPLATE/            # Mẫu báo lỗi và đề xuất tính năng
 ├── scripts/
 │   ├── _common.py                    # Hàm chuẩn hóa, User-Agent & sinh cite_key dùng chung
-│   ├── search_papers.py              # arXiv / OpenAlex / Crossref + snowball + cache + HTML5 fulltext + PDF
-│   └── build_bib.py                  # Dedupe, nâng cấp preprint, BibTeX/RIS/IEEE, matrix, kiểm tra link & bản thảo
+│   ├── search_papers.py              # Retrieval, BM25, snowball, cache, doctor, PDF/fulltext
+│   ├── _venue_rank.py                # Tra quartile OpenAlex và CORE theo hướng bảo thủ
+│   └── build_bib.py                  # BibTeX/RIS, matrix 13 cột, style, prune và kiểm tra bản thảo
 ├── references/
 │   ├── benchmark_insights.md         # Tổng hợp tinh hoa từ 55+ repo nghiên cứu mã nguồn mở
 │   └── paper_outline.md              # Mẫu novelty report, khung bài báo học thuật & checklist trước khi nộp

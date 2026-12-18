@@ -20,7 +20,7 @@ Run evidence-grounded academic research inside a single `paper-research/` folder
 
 ```text
 paper-research/
-├── literature_matrix.md   # 12 cols: metadata, Source Scope, Topic/Tag, IEEE Reference, notes
+├── literature_matrix.md   # 13 cols: metadata, Rank / Quartile, Source Scope, citations, notes
 ├── references.bib         # Deduplicated, LaTeX-escaped BibTeX (canonical English)
 ├── papers.ris             # Optional Zotero RIS export (--export-ris)
 ├── novelty_report.md      # Single novelty/gap report (update/overwrite in place; NO extra .md reports)
@@ -35,12 +35,13 @@ paper-research/
 
 1. **Silent Parameter Inference (Natural Prompt First):** Users should speak naturally (e.g. *"Find papers related to this topic"*). Never require CLI flags, tags, years, or filenames: silently infer 2–4 academic queries from the prompt and active project context, pick a sensible `--year-from` and short `--tag`, run into `paper-research/`, deduplicate, and update `references.bib` + `literature_matrix.md` automatically.
 2. **Zero Fabrication & Closed-World Citations:** Never invent titles, authors, years, venues, DOIs, vol/no/pp, or metrics. Every `\cite{...}` / `[@key]` MUST exist in `paper-research/references.bib`. Report API `error`/`empty` honestly.
-3. **Source Scope (`full-text` vs `abstract-only`, internal discipline):** Default is `abstract-only`; upgrade to `full-text` ONLY after reading `paper-research/fulltext/<cite_key>.md` or `paper-research/pdfs/<cite_key>.pdf`. For `abstract-only` papers, comment strictly on **topic, scope, and high-level approach** — never extrapolate experimental numbers or ablations. Tag gaps `[HYPOTHESIS]`, `[NEEDS VERIFICATION]`, `[NEEDS FULL-TEXT CHECK]`, or `[RESULTS PENDING]`.
-4. **IEEE-Style Reference Line:** For every paper in `literature_matrix.md`, reports, drafts, or chat introductions, include one synchronized IEEE-style line:
+3. **Source Scope (`abstract-only` / `pdf-ready` / `full-text`):** Default is `abstract-only`; downloading a PDF sets `pdf-ready`; arXiv HTML5 extraction or confirmed reading sets `full-text`. For `abstract-only` papers, discuss only **topic, scope, and high-level approach** — never extrapolate experimental numbers or ablations.
+4. **Verified Venue Ranking:** Use `Q1`–`Q4` or `CORE A*`–`CORE C` only when the lookup verifies it; use `None` for arXiv preprints and every unknown or unverified venue. Never infer rankings.
+5. **Citation Style:** References support IEEE (default), APA, or ACM. Include one synchronized reference line in matrix, reports, drafts, and chat:
    `[STT/cite_key] Authors, "Title," Venue, vol. X, no. Y, pp. Z, Month Year.`
    Fill **only** real metadata fields; omit missing vol/no/pp/month without guessing, and match `cite_key` in `references.bib`.
-5. **Language Policy (`vi` / `en`):** Match the prompt's primary language for chat replies, `novelty_report.md`, `literature_matrix.md` notes/headers (`--lang vi|en`), and `paper-research/drafts/`. For Vietnamese prompts (even mixed with English terms), write clear Vietnamese while keeping original paper titles, authors, venues, `cite_key`, and standard technical terms verbatim. Explicit language requests override auto-detection. Keep API queries, `references.bib`, and `papers.ris` canonical.
-6. **Clean, Natural Chat Output (Hide the Plumbing):** Never dump full tables, raw JSON, `.bib` contents, or long reports into chat. **Do NOT mention CLI flags** (`--tag`, `--snowball`, `--year-from`, `--verify-draft`, `--export-ris`, `--check-links`, etc.) **or internal terms** (`source_scope`, `papers.ris`) in chat unless the user explicitly asked for them. Always reply naturally in 3 crisp blocks:
+6. **Language Policy (`vi` / `en`):** Match the prompt's primary language for chat, matrix notes, reports, and drafts. Keep paper metadata, cite keys, API queries, and bibliography exports canonical.
+7. **Clean, Natural Chat Output:** Never dump tables, raw JSON, `.bib` contents, or long reports. Avoid CLI flags/internal terms unless requested. Reply in 3 crisp blocks:
    1. **Short Summary (2–4 lines):** How many unique papers were found and the key trends/takeaways.
    2. **Top 3–5 Closest Papers:** Plain-language explanation of why each is relevant + 1 copy-ready IEEE reference line.
    3. **Clean Closing Note:** `"Danh sách đầy đủ và file trích dẫn đã được lưu gọn trong thư mục paper-research/."` (or English equivalent when prompted in English).
@@ -53,13 +54,13 @@ Decompose the idea into 2–4 English queries and run `search_papers.py` (use `-
 python "<SKILL_DIR>/scripts/search_papers.py" --query "<query>" --source all --limit 10 --year-from 2021 --min-citations 5 --tag "<topic-tag>" --out-dir paper-research
 python "<SKILL_DIR>/scripts/search_papers.py" --snowball "<doi_or_openalex_id>" --limit 10 --tag "<topic-tag>" --append --out-dir paper-research
 ```
-Optional: `--fetch-fulltext` extracts clean arXiv HTML5 full text into `paper-research/fulltext/<cite_key>.md` (pure stdlib); `--fetch-pdf` downloads Open Access PDFs to `paper-research/pdfs/<cite_key>.pdf` (keep `abstract-only` until read). Each run appends a row to `paper-research/research_log.md`.
+Optional: `--fetch-fulltext`, `--fetch-pdf`, `--cache-ttl <days>`, `--clear-cache`, and `--doctor`. `--snowball` accepts DOI, OpenAlex ID, or arXiv ID. PDF downloads become `pdf-ready`; inspect them with IDE file tools before treating them as read. All code uses Python stdlib only.
 
 ### Phase 2 — Dedupe, BibTeX & Matrix (Advanced flags on user request)
 ```bash
 python "<SKILL_DIR>/scripts/build_bib.py" --out-dir paper-research --lang <vi|en|auto>
 ```
-- Optional on user request: `--export-ris` (Zotero export), `--check-links` (DOI/URL health check). Preprints automatically upgrade when matched with official DOI/venue.
+- Optional: `--export-ris`, `--check-links`, `--style ieee|apa|acm`, `--verify-draft`, and `--prune-bib <draft>` (submission bibliography). Unverified ranks must remain `None`.
 - Incremental re-runs preserve `cite_key`, `Source Scope`, `Topic/Tag`, and analytical notes. Populate the 3 analytical columns in `paper-research/literature_matrix.md` from `.cache/search_results.json`.
 
 ### Phase 3 — Novelty & Gap Report (Single File)
