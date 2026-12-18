@@ -30,7 +30,7 @@ paper-research/
 ├── drafts/                # Create files ONLY when user explicitly asks to draft a section/paragraph
 ├── fulltext/              # Clean Markdown extracted from arXiv HTML5 (--fetch-fulltext)
 ├── pdfs/                  # Downloaded Open Access PDFs (<cite_key>.pdf, --fetch-pdf)
-└── .cache/                # search_results.json (full abstracts) & same-day query cache
+└── .cache/                # search_results.json, screening_stats.json, analysis_notes.json & cache
 ```
 
 ## Non-Negotiable Guardrails
@@ -51,22 +51,24 @@ paper-research/
 ## 4-Phase Workflow (run from active workspace root; quote paths with spaces)
 
 ### Phase 1 — Multi-Source Discovery & Snowballing
-Decompose the idea into 2–4 English queries and run `search_papers.py` (use `--append` from run 2 onward; `--tag` groups topic batches; same-day cache in `.cache/`, `--no-cache` refreshes; stdout prints 1 line/paper `cite_key | year | citations | title | source | doi`):
+Decompose the idea into 2–4 English queries and run `search_papers.py` (always pass a concise `--tag "<topic-tag>"` so `Topic/Tag` is populated; use `--append` from run 2 onward; same-day cache in `.cache/`, `--no-cache` refreshes; stdout prints 1 line/paper):
 ```bash
 python "<SKILL_DIR>/scripts/search_papers.py" --query "<query>" --source all --limit 10 --year-from 2021 --min-citations 5 --tag "<topic-tag>" --out-dir paper-research
 python "<SKILL_DIR>/scripts/search_papers.py" --snowball "<doi_or_openalex_id>" --limit 10 --tag "<topic-tag>" --append --out-dir paper-research
 ```
 Optional: `--source openreview` / `--source epmc` (or comma-separated with core sources), `--exclude-retracted`, `--fetch-fulltext`, `--fetch-pdf`, `--cache-ttl <days>`, `--clear-cache`, and `--doctor`. `--snowball` accepts DOI, OpenAlex ID, or arXiv ID. PDF downloads become `pdf-ready`; inspect them before treating them as read. All code uses Python stdlib only.
 
-### Phase 2 — Dedupe, BibTeX & Matrix (Advanced flags on user request)
+### Phase 2 — Dedupe, BibTeX & Completed Matrix (Required Before Replying)
 ```bash
 python "<SKILL_DIR>/scripts/build_bib.py" --out-dir paper-research --lang <vi|en|auto>
+python "<SKILL_DIR>/scripts/build_bib.py" --out-dir paper-research --notes-json "paper-research/.cache/notes_batch.json" --lang <vi|en|auto>
 ```
-- Optional: `--export-ris`, `--export-prisma`, `--check-links`, `--style ieee|apa|acm`, `--verify-draft`, and `--prune-bib <draft>` (submission bibliography). Unverified ranks must remain `None`.
-- Incremental re-runs preserve `cite_key`, `Source Scope`, `Topic/Tag`, and analytical notes. Populate the 3 analytical columns in `paper-research/literature_matrix.md` from `.cache/search_results.json`.
+- **Mandatory matrix completion:** Read abstracts from `.cache/search_results.json` (and `fulltext/*.md`), write `{cite_key: {method, limitations, relevance}}` to a temp JSON inside `.cache/`, and apply `--notes-json` until **0 unanalyzed entries** remain (persisted in `.cache/analysis_notes.json`). For empty-abstract or `<250`-char snippets, keep `[Inferred: Title + Snippet]` / `[NEEDS FULL-TEXT CHECK]` and never extrapolate metrics.
+- Optional: `--export-ris`, `--export-prisma`, `--check-links`, `--style ieee|apa|acm`, `--verify-draft`, and `--prune-bib <draft>`. Unverified ranks remain `None`.
 
-### Phase 3 — Novelty & Gap Report (Single File)
-Load Section 1 of [paper_outline.md](./references/paper_outline.md) and **update/overwrite `paper-research/novelty_report.md` in place** (never create extra `.md` report files).
+### Phase 3 — Two Modes: Quick Search vs. Novelty / Deep Survey
+- **Quick Search** (user only asks to find/list papers): stop after Phase 2 once `literature_matrix.md` is completely populated (skip creating `novelty_report.md`).
+- **Novelty Check / Deep Survey** (user asks to evaluate an idea, find gaps, or review prior art): load Section 1 of [paper_outline.md](./references/paper_outline.md) and fill **every core section (1–6)** of `paper-research/novelty_report.md` in place; if verified data is unavailable for a cell/section, state the explicit reason (e.g., `[NEEDS FULL-TEXT CHECK]`) rather than leaving it blank.
 
 ### Phase 4 — Evidence-Locked Drafting (Only on Explicit Request)
 Only when the user explicitly requests drafting: load Sections 2–3 of [paper_outline.md](./references/paper_outline.md), write into `paper-research/drafts/<file>`, respect `abstract-only` limits, and verify until exit code `0`:

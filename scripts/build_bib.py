@@ -71,10 +71,22 @@ MATRIX_SEPARATOR = (
 DEFAULT_PLACEHOLDER_EN = "_TBD_"
 DEFAULT_PLACEHOLDER_VI = "_Chưa phân tích_"
 DEFAULT_PLACEHOLDER = DEFAULT_PLACEHOLDER_EN
+NO_ABSTRACT_PLACEHOLDER_EN = "_No open abstract from API (title/metadata only)_"
+NO_ABSTRACT_PLACEHOLDER_VI = "_Không có abstract mở từ API (chỉ có tiêu đề/metadata)_"
+SHORT_ABSTRACT_THRESHOLD = 250
+SHORT_ABSTRACT_PREFIX = "[Inferred: Title + Snippet]"
+NEEDS_FULLTEXT_TAG = "[NEEDS FULL-TEXT CHECK]"
+UNTOUCHED_PLACEHOLDERS = {
+    DEFAULT_PLACEHOLDER_EN,
+    DEFAULT_PLACEHOLDER_VI,
+    NO_ABSTRACT_PLACEHOLDER_EN,
+    NO_ABSTRACT_PLACEHOLDER_VI,
+}
 VALID_SOURCE_SCOPES = {"full-text", "pdf-ready", "abstract-only"}
 DEFAULT_SOURCE_SCOPE = "abstract-only"
 VALID_LANGS = ("auto", "vi", "en")
 SCREENING_STATS_FILE = "screening_stats.json"
+ANALYSIS_NOTES_FILE = "analysis_notes.json"
 PRISMA_SUMMARY_FILE = "prisma_summary.md"
 RESEARCH_LOG_FILE = "research_log.md"
 RETRACTED_COMMENT_RE = re.compile(r"^%\s*\[RETRACTED\](?:\s+(.*))?$", re.IGNORECASE)
@@ -123,6 +135,7 @@ class BibEntry:
     local_pdf: str = ""
     retracted: bool = False
     retraction_reason: str | None = None
+    abstract_status: str = ""
     extra_fields: dict[str, str] = field(default_factory=dict)
 
 
@@ -243,6 +256,7 @@ def merge_entries(primary: BibEntry, incoming: BibEntry) -> BibEntry:
         local_pdf=primary.local_pdf or incoming.local_pdf,
         retracted=bool(primary.retracted or incoming.retracted),
         retraction_reason=primary.retraction_reason or incoming.retraction_reason,
+        abstract_status=primary.abstract_status or incoming.abstract_status,
         extra_fields={**incoming.extra_fields, **primary.extra_fields},
     )
 
@@ -271,6 +285,10 @@ def merge_entries(primary: BibEntry, incoming: BibEntry) -> BibEntry:
 
     if len(incoming.abstract) > len(merged.abstract):
         merged.abstract = incoming.abstract
+    if merged.abstract:
+        merged.abstract_status = classify_abstract_status(merged.abstract)
+    elif primary.abstract_status == "missing" or incoming.abstract_status == "missing":
+        merged.abstract_status = "missing"
     if incoming.citation_count is not None:
         if merged.citation_count is None or incoming.citation_count > merged.citation_count:
             merged.citation_count = incoming.citation_count
@@ -818,6 +836,185 @@ def _escape_md_cell(text: str) -> str:
     return normalize_whitespace(text).replace("|", r"\|")
 
 
+def _escape_md_note_cell(text: str) -> str:
+    """Escape pipes and collapse newlines cleanly so analytical notes never break Markdown tables."""
+    if not text:
+        return ""
+    lines = [normalize_whitespace(part) for part in str(text).replace("\r\n", "\n").replace("\r", "\n").split("\n")]
+    joined = "<br>".join(part for part in lines if part)
+    return re.sub(r"(?<!\\)\|", r"\|", joined)
+
+
+def classify_abstract_status(abstract: str | None) -> str:
+    """Classify an API abstract as 'missing', 'short' (<250 chars), or 'full'."""
+    cleaned = normalize_whitespace(abstract)
+    if not cleaned:
+        return "missing"
+    if len(cleaned) < SHORT_ABSTRACT_THRESHOLD:
+        return "short"
+    return "full"
+
+
+def _normalize_analysis_note_record(raw: Any) -> dict[str, str] | None:
+    """Normalize a single cite_key note object from --notes-json or .cache/analysis_notes.json."""
+    if not isinstance(raw, dict):
+        return None
+    method = _escape_md_note_cell(str(raw.get("method") or raw.get("method_contribution") or ""))
+    limitations = _escape_md_note_cell(str(raw.get("limitations") or raw.get("limitation") or ""))
+    relevance = _escape_md_note_cell(
+        str(raw.get("relevance") or raw.get("relevance_notes") or raw.get("novelty") or "")
+    )
+    scope_raw = normalize_whitespace(str(raw.get("source_scope") or "")).lower()
+    scope = scope_raw if scope_raw in VALID_SOURCE_SCOPES else ""
+    if not any((method, limitations, relevance, scope)):
+        return None
+    rec: dict[str, str] = {}
+    if method:
+        rec["method"] = method
+    if limitations:
+        rec["limitations"] = limitations
+    if relevance:
+        rec["relevance"] = relevance
+    if scope:
+        rec["source_scope"] = scope
+    return rec
+
+
+def load_notes_json(path: Path) -> dict[str, dict[str, str]]:
+    """Load analytical notes mapping {cite_key: {method, limitations, relevance}} from JSON."""
+    if not path.exists():
+        raise FileNotFoundError(f"Notes JSON file not found: {path}")
+    raw_data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw_data, dict):
+        raise ValueError(f"Notes JSON must be an object mapping cite_key -> note dict: {path}")
+    container = raw_data.get("notes") if isinstance(raw_data.get("notes"), dict) and len(raw_data) <= 3 else raw_data
+    if not isinstance(container, dict):
+        raise ValueError(f"Notes JSON 'notes' field must be an object: {path}")
+
+    normalized: dict[str, dict[str, str]] = {}
+    for raw_key, raw_val in container.items():
+        key = normalize_whitespace(str(raw_key)).strip("` ")
+        if not key:
+            continue
+        rec = _normalize_analysis_note_record(raw_val)
+        if rec:
+            normalized[key] = rec
+    return normalized
+
+
+def load_cached_analysis_notes(out_dir: Path) -> dict[str, dict[str, str]]:
+    """Load durable cached analytical notes from <out-dir>/.cache/analysis_notes.json."""
+    cache_path = out_dir / CACHE_SUBDIR / ANALYSIS_NOTES_FILE
+    if not cache_path.exists():
+        return {}
+    try:
+        return load_notes_json(cache_path)
+    except (OSError, ValueError, json.JSONDecodeError):
+        return {}
+
+
+def merge_and_save_analysis_notes(
+    out_dir: Path,
+    incoming_notes: dict[str, dict[str, str]],
+    existing_notes: dict[str, dict[str, str]] | None = None,
+    now_dt: datetime | None = None,
+) -> dict[str, dict[str, str]]:
+    """Merge incoming notes into <out-dir>/.cache/analysis_notes.json by cite_key and persist."""
+    base = dict(existing_notes) if existing_notes is not None else load_cached_analysis_notes(out_dir)
+    merged: dict[str, dict[str, str]] = {k: dict(v) for k, v in base.items()}
+    for key, rec in incoming_notes.items():
+        prev = dict(merged.get(key, {}))
+        for field_name in ("method", "limitations", "relevance"):
+            if rec.get(field_name):
+                prev[field_name] = rec[field_name]
+        if rec.get("source_scope"):
+            prev_scope = prev.get("source_scope", "")
+            scopes = (prev_scope, rec["source_scope"])
+            prev["source_scope"] = (
+                "full-text" if "full-text" in scopes
+                else "pdf-ready" if "pdf-ready" in scopes
+                else rec["source_scope"]
+            )
+        if prev:
+            merged[key] = prev
+
+    cache_dir = out_dir / CACHE_SUBDIR
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cache_path = cache_dir / ANALYSIS_NOTES_FILE
+    now = now_dt or datetime.now(timezone.utc)
+    payload = {
+        "updated_at": now.isoformat(),
+        "notes": merged,
+    }
+    _write_text(cache_path, json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
+    return merged
+
+
+def _apply_short_abstract_guardrail(
+    method_col: str,
+    limit_col: str,
+    abstract_status: str,
+    scope_val: str,
+) -> tuple[str, str]:
+    """Ensure snippet-inferred notes on short-abstract non-full-text entries retain an explicit caveat."""
+    if abstract_status != "short" or scope_val == "full-text":
+        return method_col, limit_col
+    m_out = method_col
+    l_out = limit_col
+    if m_out and m_out not in UNTOUCHED_PLACEHOLDERS:
+        if SHORT_ABSTRACT_PREFIX.lower() not in m_out.lower() and "[inferred" not in m_out.lower():
+            m_out = f"{SHORT_ABSTRACT_PREFIX} {m_out}"
+    if l_out and l_out not in UNTOUCHED_PLACEHOLDERS:
+        if NEEDS_FULLTEXT_TAG.lower() not in l_out.lower():
+            l_out = f"{l_out} {NEEDS_FULLTEXT_TAG}"
+    return m_out, l_out
+
+
+def _hydrate_abstract_statuses_from_cache(
+    entries: list[BibEntry],
+    cache_results_path: Path | None,
+) -> None:
+    """Populate abstract_status on existing_bib entries using .cache/search_results.json when available."""
+    if cache_results_path is None or not cache_results_path.exists():
+        return
+    try:
+        payload = json.loads(cache_results_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return
+    raw_papers = payload.get("papers") if isinstance(payload, dict) else payload
+    if not isinstance(raw_papers, list):
+        return
+
+    by_doi: dict[str, str] = {}
+    by_arxiv: dict[str, str] = {}
+    by_title: dict[str, str] = {}
+    for item in raw_papers:
+        if not isinstance(item, dict):
+            continue
+        status = classify_abstract_status(str(item.get("abstract") or ""))
+        doi = normalize_doi(str(item.get("doi") or ""))
+        if doi:
+            by_doi[doi] = status
+        arxiv_id = normalize_arxiv_id(str(item.get("arxiv_id") or ""))
+        if arxiv_id:
+            by_arxiv[arxiv_id] = status
+        norm_t = normalize_title(str(item.get("title") or ""))
+        if norm_t and len(norm_t) >= 8:
+            by_title[norm_t] = status
+
+    for entry in entries:
+        if entry.abstract_status:
+            continue
+        if entry.abstract:
+            entry.abstract_status = classify_abstract_status(entry.abstract)
+        elif entry.doi and entry.doi in by_doi:
+            entry.abstract_status = by_doi[entry.doi]
+        elif entry.arxiv_id and entry.arxiv_id in by_arxiv:
+            entry.abstract_status = by_arxiv[entry.arxiv_id]
+        elif entry.title and normalize_title(entry.title) in by_title:
+            entry.abstract_status = by_title[normalize_title(entry.title)]
+
+
 def _format_authors_short(authors: list[str]) -> str:
     if not authors:
         return "Unknown"
@@ -925,9 +1122,11 @@ def render_literature_matrix(
     existing_notes: dict[str, tuple[str, str, str, str, str]] | None = None,
     lang: str = "en",
     style: str = "ieee",
+    analysis_notes: dict[str, dict[str, str]] | None = None,
 ) -> str:
-    """Render the 13-column Markdown literature matrix while preserving notes."""
+    """Render the 13-column Markdown literature matrix while preserving and merging notes."""
     preserved = existing_notes or {}
+    cached_notes = analysis_notes or {}
     is_vi = lang == "vi"
     heading = "# Ma trận Tổng quan Tài liệu (Literature Matrix)" if is_vi else "# Literature Matrix"
     note_line = (
@@ -935,19 +1134,20 @@ def render_literature_matrix(
             "> Được cập nhật tự động bởi `scripts/build_bib.py`. Giữ nguyên tiêu đề gốc, tác giả, venue, "
             "`cite_key` và `Source Scope` (`abstract-only` mặc định; `pdf-ready` sau khi tải PDF; "
             "`full-text` sau khi trích arXiv HTML5 hoặc kiểm tra PDF). Các cột phạm vi, tag và ghi chú "
-            "được bảo toàn khi chạy cập nhật cộng dồn."
+            "được bảo toàn qua `.cache/analysis_notes.json` khi chạy cập nhật cộng dồn."
         )
         if is_vi
         else (
             "> Auto-maintained by `scripts/build_bib.py`. `Source Scope` defaults to `abstract-only` "
             "(`pdf-ready` after PDF download; `full-text` after arXiv HTML5 extraction or PDF inspection). "
             "`Source Scope`, `Topic/Tag`, and analytical columns (`Method/Contribution`, `Limitations`, "
-            "`Relevance/Novelty Notes`) are preserved across incremental updates."
+            "`Relevance/Novelty Notes`) are preserved via `.cache/analysis_notes.json` across incremental updates."
         )
     )
     header = MATRIX_HEADER_VI if is_vi else MATRIX_HEADER_EN
     header = header.replace("IEEE", style.upper())
     placeholder = DEFAULT_PLACEHOLDER_VI if is_vi else DEFAULT_PLACEHOLDER_EN
+    no_abstract_placeholder = NO_ABSTRACT_PLACEHOLDER_VI if is_vi else NO_ABSTRACT_PLACEHOLDER_EN
 
     lines = [
         heading,
@@ -959,26 +1159,53 @@ def render_literature_matrix(
     ]
     for entry in entries:
         prev = preserved.get(entry.cite_key)
+        note_rec = cached_notes.get(entry.cite_key) or {}
         if prev is not None:
             prev_scope, prev_tag, method_col, limit_col, rel_col = prev
-            scopes = (prev_scope, entry.source_scope)
+            scopes = (prev_scope, entry.source_scope, note_rec.get("source_scope", ""))
             scope_val = (
                 "full-text" if "full-text" in scopes
                 else "pdf-ready" if "pdf-ready" in scopes
                 else DEFAULT_SOURCE_SCOPE
             )
             tag_val = _merge_tags(prev_tag, entry.tag)
-            # Translate untouched default placeholder smoothly when switching languages.
-            if method_col in {DEFAULT_PLACEHOLDER_EN, DEFAULT_PLACEHOLDER_VI}:
-                method_col = placeholder
-            if limit_col in {DEFAULT_PLACEHOLDER_EN, DEFAULT_PLACEHOLDER_VI}:
-                limit_col = placeholder
-            if rel_col in {DEFAULT_PLACEHOLDER_EN, DEFAULT_PLACEHOLDER_VI}:
-                rel_col = placeholder
         else:
-            scope_val = _normalize_source_scope(entry.source_scope)
+            scopes = (entry.source_scope, note_rec.get("source_scope", ""))
+            scope_val = (
+                "full-text" if "full-text" in scopes
+                else "pdf-ready" if "pdf-ready" in scopes
+                else _normalize_source_scope(entry.source_scope)
+            )
             tag_val = _merge_tags(entry.tag)
-            method_col, limit_col, rel_col = placeholder, placeholder, placeholder
+            method_col, limit_col, rel_col = "", "", ""
+
+        row_default = (
+            no_abstract_placeholder
+            if entry.abstract_status == "missing" and scope_val != "full-text"
+            else placeholder
+        )
+
+        # Apply durable / incoming --notes-json overrides cleanly; otherwise translate untouched placeholders.
+        if note_rec.get("method"):
+            method_col = _escape_md_note_cell(note_rec["method"])
+        elif not method_col or method_col in UNTOUCHED_PLACEHOLDERS:
+            method_col = row_default
+
+        if note_rec.get("limitations"):
+            limit_col = _escape_md_note_cell(note_rec["limitations"])
+        elif not limit_col or limit_col in UNTOUCHED_PLACEHOLDERS:
+            limit_col = row_default
+
+        if note_rec.get("relevance"):
+            rel_col = _escape_md_note_cell(note_rec["relevance"])
+        elif not rel_col or rel_col in UNTOUCHED_PLACEHOLDERS:
+            rel_col = row_default
+
+        if note_rec:
+            method_col, limit_col = _apply_short_abstract_guardrail(
+                method_col, limit_col, entry.abstract_status, scope_val
+            )
+
         if entry.arxiv_id and _is_generic_venue(entry.venue):
             rank_value = "None"
         elif entry.extra_fields.get("rank_quartile") in VALID_RANKS - {"None"}:
@@ -1001,12 +1228,53 @@ def render_literature_matrix(
             f"`{scope_val}`",
             _escape_md_cell(tag_val) if tag_val else "-",
             _escape_md_cell(format_reference(entry, style)),
-            method_col or placeholder,
-            limit_col or placeholder,
-            rel_col or placeholder,
+            method_col or row_default,
+            limit_col or row_default,
+            rel_col or row_default,
         ]
         lines.append("| " + " | ".join(row) + " |")
     return "\n".join(lines) + "\n"
+
+
+def summarize_matrix_coverage(
+    entries: list[BibEntry],
+    matrix_text: str,
+    incoming_note_keys: set[str] | None = None,
+) -> dict[str, list[str]]:
+    """Inspect rendered matrix and incoming notes to report unmatched, unanalyzed, missing, and short-abstract keys."""
+    bib_keys = {e.cite_key for e in entries if e.cite_key}
+    unmatched_note_keys = sorted(k for k in (incoming_note_keys or set()) if k not in bib_keys)
+
+    unanalyzed_keys: list[str] = []
+    no_abstract_keys: list[str] = []
+    short_abstract_keys: list[str] = []
+    entry_by_key = {e.cite_key: e for e in entries if e.cite_key}
+
+    for raw_line in matrix_text.splitlines():
+        line = raw_line.strip()
+        if not line.startswith("|") or not line.endswith("|"):
+            continue
+        cells = [c.strip() for c in re.split(r"(?<!\\)\|", line[1:-1])]
+        if len(cells) < 13:
+            continue
+        key = cells[0].strip("` ")
+        if key not in entry_by_key:
+            continue
+        scope = _normalize_source_scope(cells[7])
+        analytical = (cells[10], cells[11], cells[12])
+        if any(c in {DEFAULT_PLACEHOLDER_EN, DEFAULT_PLACEHOLDER_VI} for c in analytical):
+            unanalyzed_keys.append(key)
+        elif any(c in {NO_ABSTRACT_PLACEHOLDER_EN, NO_ABSTRACT_PLACEHOLDER_VI} for c in analytical):
+            no_abstract_keys.append(key)
+        if entry_by_key[key].abstract_status == "short" and scope != "full-text":
+            short_abstract_keys.append(key)
+
+    return {
+        "unmatched_note_keys": unmatched_note_keys,
+        "unanalyzed_keys": unanalyzed_keys,
+        "no_abstract_keys": no_abstract_keys,
+        "short_abstract_keys": short_abstract_keys,
+    }
 
 
 def load_papers_from_json(path: Path) -> list[BibEntry]:
@@ -1054,6 +1322,7 @@ def load_papers_from_json(path: Path) -> list[BibEntry]:
                     if item.get("retraction_reason")
                     else None
                 ),
+                abstract_status=classify_abstract_status(str(item.get("abstract") or "")),
                 extra_fields={
                     key: str(item.get(key) or "")
                     for key in ("rank_quartile", "issn")
@@ -1689,6 +1958,43 @@ def render_prisma_summary(stats: dict[str, Any], lang: str = "en") -> str:
     return "\n".join(lines)
 
 
+def _print_matrix_coverage_warnings(
+    entries: list[BibEntry],
+    matrix_text: str,
+    incoming_note_keys: set[str] | None = None,
+) -> dict[str, list[str]]:
+    """Print clear stdout warnings for unmatched --notes-json keys and remaining unanalyzed entries."""
+    coverage = summarize_matrix_coverage(
+        entries, matrix_text, incoming_note_keys=incoming_note_keys
+    )
+    if coverage["unmatched_note_keys"]:
+        print(
+            f"  - [WARNING] Unmatched keys in --notes-json (not in references.bib) "
+            f"({len(coverage['unmatched_note_keys'])}): "
+            + ", ".join(coverage["unmatched_note_keys"])
+        )
+    if coverage["unanalyzed_keys"]:
+        print(
+            f"  - [WARNING] Unanalyzed entries still needing --notes-json "
+            f"({len(coverage['unanalyzed_keys'])}): "
+            + ", ".join(coverage["unanalyzed_keys"])
+        )
+    if coverage["no_abstract_keys"]:
+        print(
+            f"  - [INFO] Entries with no open abstract from API "
+            f"({len(coverage['no_abstract_keys'])}): "
+            + ", ".join(coverage["no_abstract_keys"])
+        )
+    if coverage["short_abstract_keys"]:
+        print(
+            f"  - [INFO] Short-abstract entries (<{SHORT_ABSTRACT_THRESHOLD} chars — "
+            f"keep {SHORT_ABSTRACT_PREFIX} / {NEEDS_FULLTEXT_TAG}) "
+            f"({len(coverage['short_abstract_keys'])}): "
+            + ", ".join(coverage["short_abstract_keys"])
+        )
+    return coverage
+
+
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
@@ -1776,6 +2082,15 @@ def build_arg_parser() -> argparse.ArgumentParser:
         choices=("ieee", "apa", "acm"),
         default="ieee",
         help="Reference style for literature_matrix.md and console citation output (default: ieee).",
+    )
+    parser.add_argument(
+        "--notes-json",
+        default=None,
+        metavar="PATH",
+        help=(
+            "Path to a JSON file mapping {cite_key: {method, limitations, relevance}} to populate "
+            "literature_matrix.md analytical columns cleanly and persist in .cache/analysis_notes.json."
+        ),
     )
     return parser
 
@@ -1890,9 +2205,44 @@ def main(argv: list[str] | None = None) -> int:
     if bib_path.exists():
         existing_entries = parse_bibtex_text(bib_path.read_text(encoding="utf-8"))
 
-    # Allow standalone `--export-ris` and/or `--export-prisma` without re-reading search JSON.
+    cached_analysis_notes = load_cached_analysis_notes(out_dir)
+    incoming_note_keys: set[str] = set()
+    if args.notes_json:
+        try:
+            incoming_notes = load_notes_json(Path(args.notes_json))
+        except (FileNotFoundError, ValueError, json.JSONDecodeError, OSError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+        incoming_note_keys = set(incoming_notes.keys())
+        cached_analysis_notes = merge_and_save_analysis_notes(
+            out_dir=out_dir,
+            incoming_notes=incoming_notes,
+            existing_notes=cached_analysis_notes,
+        )
+
+    # Allow standalone `--notes-json`, `--export-ris`, and/or `--export-prisma` without re-reading search JSON.
     if not input_files:
         handled_standalone = False
+        if args.notes_json and existing_entries:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            _hydrate_abstract_statuses_from_cache(
+                existing_entries, out_dir / CACHE_SUBDIR / "search_results.json"
+            )
+            existing_matrix_notes = parse_existing_matrix_notes(matrix_path)
+            effective_lang = resolve_language(args.lang, matrix_path, [])
+            matrix_text = render_literature_matrix(
+                existing_entries,
+                existing_notes=existing_matrix_notes,
+                lang=effective_lang,
+                style=args.style,
+                analysis_notes=cached_analysis_notes,
+            )
+            _write_text(matrix_path, matrix_text)
+            print(f"Updated analytical notes -> {matrix_path} (persisted in {out_dir / CACHE_SUBDIR / ANALYSIS_NOTES_FILE})")
+            _print_matrix_coverage_warnings(
+                existing_entries, matrix_text, incoming_note_keys=incoming_note_keys
+            )
+            handled_standalone = True
         if args.export_ris and existing_entries:
             out_dir.mkdir(parents=True, exist_ok=True)
             _write_text(ris_path, render_ris(existing_entries))
@@ -1935,6 +2285,9 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     out_dir.mkdir(parents=True, exist_ok=True)
+    _hydrate_abstract_statuses_from_cache(
+        merged_entries, out_dir / CACHE_SUBDIR / "search_results.json"
+    )
     for entry in merged_entries:
         stored_rank = entry.extra_fields.get("rank_quartile", "")
         if stored_rank not in VALID_RANKS - {"None"}:
@@ -1947,16 +2300,19 @@ def main(argv: list[str] | None = None) -> int:
     effective_lang = resolve_language(args.lang, matrix_path, query_hints)
 
     _write_text(bib_path, render_bibtex(merged_entries))
-    _write_text(
-        matrix_path,
-        render_literature_matrix(
-            merged_entries, existing_notes=existing_notes, lang=effective_lang, style=args.style
-        ),
+    matrix_text = render_literature_matrix(
+        merged_entries,
+        existing_notes=existing_notes,
+        lang=effective_lang,
+        style=args.style,
+        analysis_notes=cached_analysis_notes,
     )
+    _write_text(matrix_path, matrix_text)
+    updated_matrix_notes = parse_existing_matrix_notes(matrix_path)
     update_screening_build_summary(
         out_dir=out_dir,
         merged_entries=merged_entries,
-        existing_notes=existing_notes,
+        existing_notes=updated_matrix_notes,
         records_assessed=len(incoming_entries),
         duplicates_removed=dup_count,
         preexisting_entries=len(existing_entries),
@@ -1971,6 +2327,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  {upg_msg}")
     print(f"Updated: {bib_path}")
     print(f"Updated: {matrix_path}")
+    _print_matrix_coverage_warnings(
+        merged_entries, matrix_text, incoming_note_keys=incoming_note_keys
+    )
     for entry in merged_entries:
         print(format_reference(entry, args.style))
 

@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented here.
 
+## [1.1.2] - 2026-12-18
+
+### Added
+- Structured analytical note injection via `build_bib.py --notes-json <path>` accepting `{cite_key: {method, limitations, relevance}}` (and optional `source_scope`), escaping Markdown table pipes (`\|`) and newlines (`<br>`), supporting standalone updates against `references.bib`, and persisting merged notes durably in `.cache/analysis_notes.json` (cleaned by `search_papers.py --clear-cache`).
+- Stdout coverage diagnostics after matrix generation reporting unmatched `--notes-json` keys, remaining unanalyzed entries, missing-abstract entries, and short-abstract (`<250` chars) entries.
+- Clear distinction between missing API abstracts (`_No open abstract from API (title/metadata only)_` / `_Không có abstract mở từ API (chỉ có tiêu đề/metadata)_`) vs. unanalyzed entries, plus automatic `[Inferred: Title + Snippet]` / `[NEEDS FULL-TEXT CHECK]` caveats for short-abstract (`<250` chars) non-`full-text` entries.
+- Tightened `SKILL.md` (77 lines) requiring `--tag` on search runs, mandatory `--notes-json` matrix completion before replying, and clear two-mode workflow guidance (Quick Search vs. Novelty Check / Deep Survey).
+- Expanded offline unit tests covering `--notes-json`, Markdown escaping, durable note cache rebuilds, unmatched/unanalyzed warnings, and empty/short abstract handling (78/78 passing).
+
 ## [1.1.1] - 2026-12-18
 
 ### Added

@@ -649,10 +649,12 @@ class TestV11SearchFeatures(unittest.TestCase):
             cache.mkdir()
             (cache / "query_abcd.json").write_text("{}", encoding="utf-8")
             (cache / "search_results.json").write_text("{}", encoding="utf-8")
+            (cache / "analysis_notes.json").write_text("{}", encoding="utf-8")
             (cache / "keep.txt").write_text("keep", encoding="utf-8")
             self.assertEqual(sp.main(["--clear-cache", "--out-dir", tmp]), 0)
             self.assertTrue((cache / "keep.txt").exists())
             self.assertFalse((cache / "query_abcd.json").exists())
+            self.assertFalse((cache / "analysis_notes.json").exists())
 
     def test_doctor_checks_environment_and_connectivity(self) -> None:
         class FakeResponse:

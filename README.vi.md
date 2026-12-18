@@ -16,7 +16,7 @@
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 [![Dependencies: stdlib only](https://img.shields.io/badge/dependencies-stdlib%20only-brightgreen.svg)](#vì-sao-chọn-paper-research)
 [![Agent Skills Standard](https://img.shields.io/badge/Agent%20Skills-SKILL.md-8A2BE2.svg)](#cài-đặt-đa-ide)
-[![Tests: 74 Offline Passing](https://img.shields.io/badge/tests-74%20offline%20passing-success.svg)](#kiểm-thử--xác-minh)
+[![Tests: 78 Offline Passing](https://img.shields.io/badge/tests-78%20offline%20passing-success.svg)](#kiểm-thử--xác-minh)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](./LICENSE)
 
 [Dùng ngay](#chỉ-cần-hỏi-tự-nhiên) · [Cài đặt đa IDE](#cài-đặt-đa-ide) · [So sánh](#vì-sao-chọn-paper-research) · [Benchmark](#benchmark-thực-đo) · [Kiến trúc](#kiến-trúc-hệ-thống) · [CLI nâng cao](#hướng-dẫn-cli-nâng-cao)
@@ -74,7 +74,7 @@ Toàn bộ kết quả được gom gọn vào duy nhất 1 thư mục `paper-re
     ├── fulltext/              # Toàn văn Markdown trích từ arXiv HTML5 (thuần Python stdlib)
     ├── pdfs/                  # PDF Open Access tải về (<cite_key>.pdf)
     ├── drafts/                # Chỉ tạo khi bạn chủ động yêu cầu viết nháp/mục bài báo
-    └── .cache/                # JSON lưu full abstract, thống kê PRISMA screening_stats.json & cache cùng ngày
+    └── .cache/                # JSON lưu full abstract, screening_stats.json, analysis_notes.json & cache cùng ngày
 ```
 
 ---
@@ -95,7 +95,7 @@ Phần lớn công cụ nghiên cứu học thuật mã nguồn mở thường g
 | **Kiểm chứng trích dẫn cơ học + chặn bài `[RETRACTED]` & cảnh báo scope** | **Có** | RAG nội bộ | Không | Một phần | Không |
 | **Thống kê sàng lọc & xuất sơ đồ PRISMA 2020** | **Có** | Không | Không | Một phần | Không |
 | **Tự bám ngôn ngữ `vi` / `en` (giữ chuẩn `.bib`/`.ris`)** | **Có** | Chỉ qua prompt | Không | Không | Chỉ qua prompt |
-| **Unit test chạy 100% offline** | **Có (74 tests)** | Một phần | Một phần | Tùy skill | Không có |
+| **Unit test chạy 100% offline** | **Có (78 tests)** | Một phần | Một phần | Tùy skill | Không có |
 
 ---
 
@@ -105,13 +105,13 @@ Phần lớn công cụ nghiên cứu học thuật mã nguồn mở thường g
 
 | Chỉ số đo | Kết quả thực đo | Ý nghĩa thực tế |
 | :--- | :---: | :--- |
-| **Dung lượng context của `SKILL.md`** | **75 dòng** | Progressive disclosure giữ chi phí nạp skill rất thấp; chỉ đọc `references/` khi cần. |
+| **Dung lượng context của `SKILL.md`** | **77 dòng** | Progressive disclosure giữ chi phí nạp skill rất thấp; chỉ đọc `references/` khi cần. |
 | **Giảm token stdout so với JSON đầy đủ** | **622 tok vs. 7,383 tok (-91.6%)** | Stdout chỉ in gọn 1 dòng/bài, còn toàn bộ abstract giữ nguyên trong `.cache/` cho script. |
 | **Truy vấn live 3 nguồn (lần đầu / cold)** | **4.69 giây** | Retry/backoff thông minh, cô lập lỗi từng nguồn, không cần API key trả phí. |
 | **Truy vấn lặp lại cùng ngày (warm cache)** | **0.198 giây (nhanh hơn 23.7×)** | Tránh rate-limit và tăng tốc rõ rệt khi lặp lại các vòng lọc tài liệu. |
 | **Dedupe + BibTeX + Matrix 13 cột + IEEE + RIS** | **0.186 giây** | Gộp cộng dồn, giữ ghi chú tay, `cite_key` và xếp hạng đã xác minh. |
 | **Trích toàn văn arXiv HTML5 (`--fetch-fulltext`)** | **26–49 KB Markdown sạch/bài** | Trích trực tiếp tiêu đề mục & công thức LaTeX `<math alttext>` bằng `html.parser` thuần stdlib. |
-| **Bộ unit test offline (`unittest`)** | **74/74 pass** | Fixture XML/JSON ổn định, chạy CI đồng nhất trên Linux, Windows và macOS. |
+| **Bộ unit test offline (`unittest`)** | **78/78 pass** | Fixture XML/JSON ổn định, chạy CI đồng nhất trên Linux, Windows và macOS. |
 
 ---
 
@@ -246,7 +246,7 @@ Mọi tính năng đều chạy ngay mà không cần key. Nếu chạy khảo s
 
 ```mermaid
 flowchart LR
-    U["Prompt tự nhiên (/paper-research)"] --> A["Agent Reasoning (SKILL.md · 75 dòng)"]
+    U["Prompt tự nhiên (/paper-research)"] --> A["Agent Reasoning (SKILL.md · 77 dòng)"]
     A -->|"1. Tự suy luận truy vấn & bộ lọc"| S["scripts/search_papers.py"]
     S -->|"Atom XML"| ARX["arXiv API"]
     S -->|"REST JSON + snowball + rút bài"| OAX["OpenAlex API"]
@@ -328,8 +328,8 @@ python "scripts/search_papers.py" `
 python "scripts/search_papers.py" --doctor
 python "scripts/search_papers.py" --clear-cache
 
-# 6. Khử trùng lặp, chọn kiểu trích dẫn (--style ieee|apa|acm), xuất RIS & sơ đồ PRISMA 2020
-python "scripts/build_bib.py" --lang vi --style apa --export-ris --export-prisma
+# 6. Khử trùng lặp, đổ phân tích vào matrix (--notes-json), chọn kiểu trích dẫn, xuất RIS & sơ đồ PRISMA 2020
+python "scripts/build_bib.py" --lang vi --style apa --notes-json "paper-research/.cache/notes_batch.json" --export-ris --export-prisma
 
 # 7. Kiểm tra link DOI/URL trong paper-research/references.bib
 python "scripts/build_bib.py" --check-links
@@ -345,7 +345,7 @@ python "scripts/build_bib.py" --prune-bib "paper-research/drafts/related_work.te
 
 ## Kiểm thử & Xác minh
 
-Toàn bộ **74 unit test** chạy **100% offline** bằng fixture XML/JSON và được kiểm tra tự động qua GitHub Actions trên **Ubuntu 22.04, Windows và macOS** với Python **3.10, 3.12 và 3.13** ([.github/workflows/test.yml](./.github/workflows/test.yml)):
+Toàn bộ **78 unit test** chạy **100% offline** bằng fixture XML/JSON và được kiểm tra tự động qua GitHub Actions trên **Ubuntu 22.04, Windows và macOS** với Python **3.10, 3.12 và 3.13** ([.github/workflows/test.yml](./.github/workflows/test.yml)):
 
 ```bash
 python -m unittest discover -s tests -v
@@ -355,7 +355,7 @@ python -m unittest discover -s tests -v
 
 ```text
 paper-research/
-├── SKILL.md                          # Định nghĩa skill gọn 75 dòng (Antigravity / Claude / Codex / Cursor)
+├── SKILL.md                          # Định nghĩa skill gọn 77 dòng (Antigravity / Claude / Codex / Cursor)
 ├── README.md                         # Tài liệu tiếng Anh (mặc định)
 ├── README.vi.md                      # Tài liệu tiếng Việt
 ├── CITATION.cff                      # Metadata chuẩn CFF 1.2.0 cho nút "Cite this repository" trên GitHub

@@ -934,8 +934,317 @@ class TestV111BuildBibFeatures(unittest.TestCase):
         self.assertTrue(cff_path.exists())
         cff_text = cff_path.read_text(encoding="utf-8")
         self.assertIn("cff-version: 1.2.0", cff_text)
-        self.assertIn('version: "1.1.1"', cff_text)
+        self.assertIn('version: "1.1.2"', cff_text)
         self.assertIn("justluan1", cff_text)
+
+
+class TestV112NotesAndAbstractStates(unittest.TestCase):
+    def test_notes_json_populates_matrix_escapes_markdown_and_persists_across_rebuilds(self) -> None:
+        import io as _io
+        import re as _re
+
+        long_abstract = (
+            "We propose a comprehensive retrieval-augmented citation verification architecture "
+            "evaluated across multiple scientific domains, measuring claim precision, recall, "
+            "and hallucination suppression over 12,000 real academic claims with detailed ablations "
+            "and statistical significance tests across five open-weight and frontier language models."
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "paper-research"
+            cache_dir = out_dir / ".cache"
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            (cache_dir / "search_results.json").write_text(
+                json.dumps(
+                    {
+                        "papers": [
+                            {
+                                "title": "Full Abstract Study on Grounded Citations",
+                                "authors": ["Ada Lovelace"],
+                                "year": 2025,
+                                "venue": "ACL 2025",
+                                "doi": "10.1000/lovelace.2025",
+                                "abstract": long_abstract,
+                                "source": "openalex",
+                                "tag": "rag-audit",
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            notes_input = cache_dir / "notes_batch.json"
+            notes_input.write_text(
+                json.dumps(
+                    {
+                        "lovelace2025full": {
+                            "method": "Graph | Claim verification\nTwo-stage pipeline",
+                            "limitations": "English only | No PDF tables",
+                            "relevance": "Core baseline\nDirect contrast for gap 1",
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            stdout_buf = _io.StringIO()
+            with mock.patch.object(sys, "stdout", stdout_buf):
+                rc = bb.main(
+                    ["--out-dir", str(out_dir), "--lang", "en", "--notes-json", str(notes_input)]
+                )
+            self.assertEqual(rc, 0)
+            out_text = stdout_buf.getvalue()
+            self.assertNotIn("Unmatched keys", out_text)
+            self.assertNotIn("Unanalyzed entries", out_text)
+
+            matrix_path = out_dir / "literature_matrix.md"
+            matrix_text = matrix_path.read_text(encoding="utf-8")
+            row = next(ln for ln in matrix_text.splitlines() if "`lovelace2025full`" in ln)
+            cells = [c.strip() for c in _re.split(r"(?<!\\)\|", row.strip()[1:-1])]
+            self.assertEqual(len(cells), 13)
+            self.assertEqual(cells[10], r"Graph \| Claim verification<br>Two-stage pipeline")
+            self.assertEqual(cells[11], r"English only \| No PDF tables")
+            self.assertEqual(cells[12], "Core baseline<br>Direct contrast for gap 1")
+
+            # Durable cache exists and restores notes even if literature_matrix.md is deleted and rebuilt.
+            notes_cache = cache_dir / "analysis_notes.json"
+            self.assertTrue(notes_cache.exists())
+            matrix_path.unlink()
+            rc_rebuild = bb.main(["--out-dir", str(out_dir), "--lang", "en"])
+            self.assertEqual(rc_rebuild, 0)
+            rebuilt_text = matrix_path.read_text(encoding="utf-8")
+            self.assertIn(r"Graph \| Claim verification<br>Two-stage pipeline", rebuilt_text)
+
+            # Standalone --notes-json works directly against references.bib without search_results.json.
+            (cache_dir / "search_results.json").unlink()
+            standalone_notes = cache_dir / "notes_update.json"
+            standalone_notes.write_text(
+                json.dumps({"lovelace2025full": {"relevance": "Updated standalone relevance"}}),
+                encoding="utf-8",
+            )
+            rc_standalone = bb.main(["--out-dir", str(out_dir), "--notes-json", str(standalone_notes)])
+            self.assertEqual(rc_standalone, 0)
+            updated_text = matrix_path.read_text(encoding="utf-8")
+            self.assertIn("Updated standalone relevance", updated_text)
+            self.assertIn(r"Graph \| Claim verification<br>Two-stage pipeline", updated_text)
+
+    def test_notes_json_warns_unmatched_and_unanalyzed_keys(self) -> None:
+        import io as _io
+
+        long_abstract = (
+            "Detailed empirical evaluation of citation grounding across scientific benchmarks "
+            "including precision, recall, calibration, latency, and human verification agreement "
+            "over thousands of academic passages from open-access scholarly repositories."
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "paper-research"
+            cache_dir = out_dir / ".cache"
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            (cache_dir / "search_results.json").write_text(
+                json.dumps(
+                    {
+                        "papers": [
+                            {
+                                "title": "Analyzed Study Alpha",
+                                "authors": ["Alice Smith"],
+                                "year": 2025,
+                                "doi": "10.1000/alpha.2025",
+                                "abstract": long_abstract,
+                                "source": "openalex",
+                            },
+                            {
+                                "title": "Unanalyzed Study Beta",
+                                "authors": ["Bob Lee"],
+                                "year": 2025,
+                                "doi": "10.1000/beta.2025",
+                                "abstract": long_abstract,
+                                "source": "openalex",
+                            },
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            notes_path = cache_dir / "partial_notes.json"
+            notes_path.write_text(
+                json.dumps(
+                    {
+                        "smith2025analyzed": {
+                            "method": "Claim-level retrieval audit",
+                            "limitations": "Small evaluation set",
+                            "relevance": "High overlap",
+                        },
+                        "ghost2025missing": {
+                            "method": "Nonexistent key",
+                            "limitations": "None",
+                            "relevance": "None",
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            stdout_buf = _io.StringIO()
+            with mock.patch.object(sys, "stdout", stdout_buf):
+                rc = bb.main(["--out-dir", str(out_dir), "--notes-json", str(notes_path)])
+            self.assertEqual(rc, 0)
+            out = stdout_buf.getvalue()
+            self.assertIn("[WARNING] Unmatched keys in --notes-json (not in references.bib) (1): ghost2025missing", out)
+            self.assertIn("[WARNING] Unanalyzed entries still needing --notes-json (1): lee2025unanalyzed", out)
+
+            # Missing notes file returns exit code 2 cleanly.
+            rc_err = bb.main(["--out-dir", str(out_dir), "--notes-json", str(cache_dir / "does_not_exist.json")])
+            self.assertEqual(rc_err, 2)
+
+    def test_empty_abstract_uses_distinct_placeholder_en_and_vi(self) -> None:
+        import io as _io
+
+        long_abstract = (
+            "Comprehensive benchmark for scientific literature synthesis and verification "
+            "evaluating retrieval precision, deduplication accuracy, citation faithfulness, "
+            "and systematic screening reproducibility across multiple open academic indexes."
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "paper-research"
+            cache_dir = out_dir / ".cache"
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            (cache_dir / "search_results.json").write_text(
+                json.dumps(
+                    {
+                        "papers": [
+                            {
+                                "title": "Paywalled Publisher Study Without Open Abstract",
+                                "authors": ["Clara Diaz"],
+                                "year": 2024,
+                                "venue": "Closed Science Journal",
+                                "doi": "10.1016/j.closed.2024.001",
+                                "abstract": "",
+                                "source": "crossref",
+                            },
+                            {
+                                "title": "Open Abstract Study",
+                                "authors": ["David Park"],
+                                "year": 2025,
+                                "venue": "Open AI Journal",
+                                "doi": "10.1000/open.2025.002",
+                                "abstract": long_abstract,
+                                "source": "openalex",
+                            },
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            stdout_buf = _io.StringIO()
+            with mock.patch.object(sys, "stdout", stdout_buf):
+                rc_vi = bb.main(["--out-dir", str(out_dir), "--lang", "vi"])
+            self.assertEqual(rc_vi, 0)
+            out_vi = stdout_buf.getvalue()
+            self.assertIn("[INFO] Entries with no open abstract from API (1): diaz2024paywalled", out_vi)
+            self.assertIn("[WARNING] Unanalyzed entries still needing --notes-json (1): park2025open", out_vi)
+
+            matrix_path = out_dir / "literature_matrix.md"
+            vi_text = matrix_path.read_text(encoding="utf-8")
+            diaz_vi = next(ln for ln in vi_text.splitlines() if "`diaz2024paywalled`" in ln)
+            park_vi = next(ln for ln in vi_text.splitlines() if "`park2025open`" in ln)
+            self.assertIn("_Không có abstract mở từ API (chỉ có tiêu đề/metadata)_", diaz_vi)
+            self.assertNotIn("_Chưa phân tích_", diaz_vi)
+            self.assertIn("_Chưa phân tích_", park_vi)
+
+            # Switching to English translates untouched missing-abstract placeholder cleanly.
+            rc_en = bb.main(["--out-dir", str(out_dir), "--lang", "en"])
+            self.assertEqual(rc_en, 0)
+            en_text = matrix_path.read_text(encoding="utf-8")
+            diaz_en = next(ln for ln in en_text.splitlines() if "`diaz2024paywalled`" in ln)
+            self.assertIn("_No open abstract from API (title/metadata only)_", diaz_en)
+
+    def test_short_abstract_enforces_inferred_and_fulltext_guardrail_unless_fulltext(self) -> None:
+        long_abstract = (
+            "This study conducts a thorough multi-dataset empirical analysis of retrieval-augmented "
+            "citation verification, comparing dense retrieval, reranking, and claim entailment "
+            "models across five academic benchmarks with significance testing and error analysis."
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "paper-research"
+            cache_dir = out_dir / ".cache"
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            (cache_dir / "search_results.json").write_text(
+                json.dumps(
+                    {
+                        "papers": [
+                            {
+                                "title": "Short Snippet Paper",
+                                "authors": ["Eva Chen"],
+                                "year": 2024,
+                                "doi": "10.1000/short.2024",
+                                "abstract": "Briefly discusses neural citation checking for RAG.",
+                                "source": "crossref",
+                            },
+                            {
+                                "title": "Detailed Full Abstract Paper",
+                                "authors": ["Frank Wu"],
+                                "year": 2025,
+                                "doi": "10.1000/full.2025",
+                                "abstract": long_abstract,
+                                "source": "openalex",
+                            },
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            notes_path = cache_dir / "notes.json"
+            notes_path.write_text(
+                json.dumps(
+                    {
+                        "chen2024short": {
+                            "method": "Neural citation checker for RAG",
+                            "limitations": "Only brief snippet available",
+                            "relevance": "Related framing",
+                        },
+                        "wu2025detailed": {
+                            "method": "Dense retrieval plus entailment verification",
+                            "limitations": "Evaluated on CS benchmarks",
+                            "relevance": "Direct baseline",
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            rc = bb.main(["--out-dir", str(out_dir), "--lang", "en", "--notes-json", str(notes_path)])
+            self.assertEqual(rc, 0)
+            matrix_path = out_dir / "literature_matrix.md"
+            text = matrix_path.read_text(encoding="utf-8")
+            chen_row = next(ln for ln in text.splitlines() if "`chen2024short`" in ln)
+            wu_row = next(ln for ln in text.splitlines() if "`wu2025detailed`" in ln)
+
+            self.assertIn("[Inferred: Title + Snippet] Neural citation checker for RAG", chen_row)
+            self.assertIn("[NEEDS FULL-TEXT CHECK]", chen_row)
+            self.assertNotIn("[Inferred: Title + Snippet]", wu_row)
+            self.assertNotIn("[NEEDS FULL-TEXT CHECK]", wu_row)
+
+            # Once confirmed full-text via source_scope, short-snippet guardrail is lifted.
+            notes_ft = cache_dir / "notes_ft.json"
+            notes_ft.write_text(
+                json.dumps(
+                    {
+                        "chen2024short": {
+                            "source_scope": "full-text",
+                            "method": "Verified full-text neural checker",
+                            "limitations": "No non-English split",
+                            "relevance": "Confirmed baseline",
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            rc_ft = bb.main(["--out-dir", str(out_dir), "--lang", "en", "--notes-json", str(notes_ft)])
+            self.assertEqual(rc_ft, 0)
+            ft_row = next(ln for ln in matrix_path.read_text(encoding="utf-8").splitlines() if "`chen2024short`" in ln)
+            self.assertIn("| `full-text` |", ft_row)
+            self.assertIn("| Verified full-text neural checker |", ft_row)
+            self.assertNotIn("[Inferred: Title + Snippet]", ft_row)
 
 
 if __name__ == "__main__":

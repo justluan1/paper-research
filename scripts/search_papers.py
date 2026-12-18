@@ -54,6 +54,7 @@ PDFS_SUBDIR = "pdfs"
 FULLTEXT_SUBDIR = "fulltext"
 RESEARCH_LOG_FILE = "research_log.md"
 SCREENING_STATS_FILE = "screening_stats.json"
+ANALYSIS_NOTES_FILE = "analysis_notes.json"
 
 ARXIV_API_URL = "https://export.arxiv.org/api/query"
 OPENALEX_API_URL = "https://api.openalex.org/works"
@@ -2394,7 +2395,11 @@ def main(argv: list[str] | None = None) -> int:
             for path in (
                 list(cache_dir.glob("query_*.json"))
                 + list(cache_dir.glob("venue_*.json"))
-                + [cache_dir / "search_results.json", cache_dir / SCREENING_STATS_FILE]
+                + [
+                    cache_dir / "search_results.json",
+                    cache_dir / SCREENING_STATS_FILE,
+                    cache_dir / ANALYSIS_NOTES_FILE,
+                ]
             ):
                 if path.is_file():
                     path.unlink()
