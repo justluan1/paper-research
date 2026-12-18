@@ -13,10 +13,10 @@
 **Biến mọi AI coding agent thành trợ lý nghiên cứu khoa học không bịa trích dẫn.**  
 *Không dependency ngoài · Không cần API key trả phí · Chạy chuẩn trên Antigravity, Claude Code, Codex CLI, Cursor & Gemini CLI.*
 
-[![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 [![Dependencies: stdlib only](https://img.shields.io/badge/dependencies-stdlib%20only-brightgreen.svg)](#vì-sao-chọn-paper-research)
 [![Agent Skills Standard](https://img.shields.io/badge/Agent%20Skills-SKILL.md-8A2BE2.svg)](#cài-đặt-đa-ide)
-[![Tests: 56 Offline Passing](https://img.shields.io/badge/tests-56%20offline%20passing-success.svg)](#kiểm-thử--xác-minh)
+[![Tests: 57 Offline Passing](https://img.shields.io/badge/tests-57%20offline%20passing-success.svg)](#kiểm-thử--xác-minh)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](./LICENSE)
 
 [Dùng ngay](#chỉ-cần-hỏi-tự-nhiên) · [Cài đặt đa IDE](#cài-đặt-đa-ide) · [So sánh](#vì-sao-chọn-paper-research) · [Benchmark](#benchmark-thực-đo) · [Kiến trúc](#kiến-trúc-hệ-thống) · [CLI nâng cao](#hướng-dẫn-cli-nâng-cao)
@@ -109,7 +109,7 @@ Phần lớn công cụ nghiên cứu học thuật mã nguồn mở thường g
 | **Truy vấn lặp lại cùng ngày (warm cache)** | **0.198 giây (nhanh hơn 23.7×)** | Tránh rate-limit và tăng tốc rõ rệt khi lặp lại các vòng lọc tài liệu. |
 | **Dedupe + BibTeX + Matrix 13 cột + IEEE + RIS** | **0.186 giây** | Gộp cộng dồn, giữ ghi chú tay, `cite_key` và xếp hạng đã xác minh. |
 | **Trích toàn văn arXiv HTML5 (`--fetch-fulltext`)** | **26–49 KB Markdown sạch/bài** | Trích trực tiếp tiêu đề mục & công thức LaTeX `<math alttext>` bằng `html.parser` thuần stdlib. |
-| **Bộ unit test offline (`unittest`)** | **27/27 pass · 0.15–0.58 giây** | Fixture XML/JSON ổn định, chạy CI đồng nhất trên Linux, Windows và macOS. |
+| **Bộ unit test offline (`unittest`)** | **57/57 pass** | Fixture XML/JSON ổn định, chạy CI đồng nhất trên Linux, Windows và macOS. |
 
 ---
 
@@ -328,7 +328,7 @@ python "scripts/build_bib.py" --prune-bib "paper-research/drafts/related_work.te
 
 ## Kiểm thử & Xác minh
 
-Toàn bộ **56 unit test** chạy **100% offline** bằng fixture XML/JSON và được kiểm tra tự động qua GitHub Actions trên **Ubuntu, Windows và macOS** với Python **3.9, 3.10, 3.12 và 3.13** ([.github/workflows/test.yml](./.github/workflows/test.yml)):
+Toàn bộ **57 unit test** chạy **100% offline** bằng fixture XML/JSON và được kiểm tra tự động qua GitHub Actions trên **Ubuntu 22.04, Windows và macOS** với Python **3.10, 3.12 và 3.13** ([.github/workflows/test.yml](./.github/workflows/test.yml)):
 
 ```bash
 python -m unittest discover -s tests -v

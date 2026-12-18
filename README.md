@@ -13,10 +13,10 @@
 **Turn any AI coding agent into a zero-hallucination scientific research assistant.**  
 *Zero dependencies · No paid API keys · Works across Antigravity, Claude Code, Codex CLI, Cursor & Gemini CLI.*
 
-[![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 [![Dependencies: stdlib only](https://img.shields.io/badge/dependencies-stdlib%20only-brightgreen.svg)](#why-paper-research)
 [![Agent Skills Standard](https://img.shields.io/badge/Agent%20Skills-SKILL.md-8A2BE2.svg)](#multi-ide-installation)
-[![Tests: 56 Offline Passing](https://img.shields.io/badge/tests-56%20offline%20passing-success.svg)](#testing--verification)
+[![Tests: 57 Offline Passing](https://img.shields.io/badge/tests-57%20offline%20passing-success.svg)](#testing--verification)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](./LICENSE)
 
 [Quickstart](#just-talk-naturally) · [Multi-IDE Install](#multi-ide-installation) · [Comparison](#why-paper-research) · [Benchmarks](#benchmarks) · [Architecture](#architecture) · [CLI Reference](#advanced-cli-reference)
@@ -109,7 +109,7 @@ Measured locally on **Windows 11 · Python 3.15.2 · 100% stdlib** (live query: 
 | **Warm same-day cache hit** | **0.198 s (23.7× faster)** | Eliminates redundant API calls and rate-limit errors during iterative exploration. |
 | **Dedupe + BibTeX + 13-col Matrix + IEEE + RIS** | **0.186 s** | Incremental merges preserve manual notes, `cite_key`s, and verified venue rank data. |
 | **arXiv HTML5 full-text extraction (`--fetch-fulltext`)** | **26–49 KB clean MD/paper** | Real sections & LaTeX `<math alttext>` extracted with Python's `html.parser` — no `pypdf`. |
-| **Offline unit test suite (`unittest`)** | **27/27 pass · 0.15–0.58 s** | Deterministic XML/JSON fixtures; runs identically in CI on Linux, Windows & macOS. |
+| **Offline unit test suite (`unittest`)** | **57/57 pass** | Deterministic XML/JSON fixtures; runs identically in CI on Linux, Windows & macOS. |
 
 ---
 
@@ -328,7 +328,7 @@ python "scripts/build_bib.py" --prune-bib "paper-research/drafts/related_work.te
 
 ## Testing & Verification
 
-All 56 unit tests run **100% offline** using realistic XML/JSON fixtures and are verified via GitHub Actions across **Ubuntu, Windows, and macOS** on Python **3.9, 3.10, 3.12, and 3.13** ([.github/workflows/test.yml](./.github/workflows/test.yml)):
+All 57 unit tests run **100% offline** using realistic XML/JSON fixtures and are verified via GitHub Actions across **Ubuntu 22.04, Windows, and macOS** on Python **3.10, 3.12, and 3.13** ([.github/workflows/test.yml](./.github/workflows/test.yml)):
 
 ```bash
 python -m unittest discover -s tests -v

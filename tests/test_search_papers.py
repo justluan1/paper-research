@@ -592,6 +592,12 @@ class TestSearchPapersFiltersCachePdfAndCLI(unittest.TestCase):
 
 
 class TestV11SearchFeatures(unittest.TestCase):
+    def test_compat_text_writer_preserves_lf_newlines(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "output.txt"
+            sp._write_text(path, "first\nsecond\n")
+            self.assertEqual(path.read_bytes(), b"first\nsecond\n")
+
     def test_bm25_reorders_by_query_relevance(self) -> None:
         papers = [
             {"title": "Cooking with herbs", "abstract": "A recipe collection"},
@@ -641,9 +647,9 @@ class TestV11SearchFeatures(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             cache = Path(tmp) / ".cache"
             cache.mkdir()
-            (cache / "query_abcd.json").write_text("{}")
-            (cache / "search_results.json").write_text("{}")
-            (cache / "keep.txt").write_text("keep")
+            (cache / "query_abcd.json").write_text("{}", encoding="utf-8")
+            (cache / "search_results.json").write_text("{}", encoding="utf-8")
+            (cache / "keep.txt").write_text("keep", encoding="utf-8")
             self.assertEqual(sp.main(["--clear-cache", "--out-dir", tmp]), 0)
             self.assertTrue((cache / "keep.txt").exists())
             self.assertFalse((cache / "query_abcd.json").exists())

@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- Keep all runtime code compatible with Python 3.9+ and the Python standard library.
+- Keep all runtime code compatible with Python 3.10+ and the Python standard library.
 - Do not add pip dependencies, paid API requirements, or network-dependent unit tests.
 - Never infer venue ranks: persist `None` when a journal quartile or conference rank is not verified.
 - Preserve existing metadata, cite keys, source scopes, and manual literature-matrix notes.

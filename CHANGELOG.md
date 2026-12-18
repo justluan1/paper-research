@@ -4,6 +4,9 @@ All notable changes to this project are documented here.
 
 ## [1.1.0] - 2026-12-18
 
+### Fixed
+- Avoid unsupported `Path.write_text(newline=...)` usage and pin the Ubuntu runner to 22.04 for stable CI.
+
 ### Added
 - Conservative venue ranking with OpenAlex journal quartiles and a built-in CORE conference map; unknown and preprint rankings remain `None`.
 - BM25 result re-ranking, arXiv-ID snowballing, three-tier source scope, cache controls, and `--doctor` diagnostics.
