@@ -16,7 +16,7 @@
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 [![Dependencies: stdlib only](https://img.shields.io/badge/dependencies-stdlib%20only-brightgreen.svg)](#why-paper-research)
 [![Agent Skills Standard](https://img.shields.io/badge/Agent%20Skills-SKILL.md-8A2BE2.svg)](#multi-ide-installation)
-[![Tests: 79 Offline Passing](https://img.shields.io/badge/tests-79%20offline%20passing-success.svg)](#testing--verification)
+[![Tests: 81 Offline Passing](https://img.shields.io/badge/tests-81%20offline%20passing-success.svg)](#testing--verification)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](./LICENSE)
 
 [Quickstart](#just-talk-naturally) · [Multi-IDE Install](#multi-ide-installation) · [Comparison](#why-paper-research) · [Benchmarks](#benchmarks) · [Architecture](#architecture) · [CLI Reference](#advanced-cli-reference)
@@ -65,16 +65,17 @@ Everything stays organized inside a single `paper-research/` folder in your acti
 ```text
 <your-project>/
 └── paper-research/
-    ├── literature_matrix.md   # Compact 8-col matrix (auto-filled summaries + OpenAlex/CORE metrics)
-    ├── references.bib         # Deduplicated, LaTeX-escaped BibTeX (canonical English)
-    ├── papers.ris             # Optional Zotero / Mendeley RIS export
-    ├── prisma_summary.md      # Optional PRISMA 2020 summary table & ASCII flow (--export-prisma)
-    ├── novelty_report.md      # Single in-place novelty & research gap report (no sprawl)
-    ├── research_log.md        # Reproducible search history (timestamp, query, filters, counts)
-    ├── fulltext/              # Clean arXiv HTML5 full-text Markdown (pure stdlib)
-    ├── pdfs/                  # Downloaded Open Access PDFs (<cite_key>.pdf)
-    ├── drafts/                # Created ONLY when you explicitly ask to draft a section
-    └── .cache/                # Full-abstract JSON, screening_stats.json, analysis_notes.json & cache
+    └── <topic-slug>/              # Isolated subfolder per topic (--topic <slug>; prevents overwrites)
+        ├── literature_matrix.md   # Compact 8-col matrix (auto-filled summaries + OpenAlex/CORE metrics)
+        ├── references.bib         # Deduplicated, LaTeX-escaped BibTeX (canonical English)
+        ├── papers.ris             # Optional Zotero / Mendeley RIS export
+        ├── prisma_summary.md      # Optional PRISMA 2020 summary table & ASCII flow (--export-prisma)
+        ├── novelty_report.md      # Single in-place novelty & research gap report per topic
+        ├── research_log.md        # Reproducible search history (timestamp, query, filters, counts)
+        ├── fulltext/              # Clean arXiv HTML5 full-text Markdown (pure stdlib)
+        ├── pdfs/                  # Downloaded Open Access PDFs (<cite_key>.pdf)
+        ├── drafts/                # Created ONLY when you explicitly ask to draft a section
+        └── .cache/                # Full-abstract JSON, screening_stats.json, analysis_notes.json & cache
 ```
 
 ---
@@ -95,7 +96,7 @@ Most open-source academic research tools either break on heavy Python/Node depen
 | **Mechanical draft citation audit + `[RETRACTED]` & scope checks** | **Yes** | Built-in RAG | No | Partial | No |
 | **PRISMA 2020 screening telemetry & flow export** | **Yes** | No | No | Partial | No |
 | **Auto `vi` / `en` adaptation (canonical `.bib`/`.ris`)** | **Yes** | Prompt only | No | No | Prompt only |
-| **100% offline deterministic unit test suite** | **Yes (79 tests)** | Partial | Partial | Varies | N/A |
+| **100% offline deterministic unit test suite** | **Yes (81 tests)** | Partial | Partial | Varies | N/A |
 
 ---
 
@@ -111,7 +112,7 @@ Measured locally on **Windows 11 · Python 3.15.2 · 100% stdlib** (live query: 
 | **Warm same-day cache hit** | **0.198 s (23.7× faster)** | Eliminates redundant API calls and rate-limit errors during iterative exploration. |
 | **Dedupe + BibTeX + 8-col Matrix + IEEE + RIS** | **0.186 s** | Incremental merges preserve manual notes, `cite_key`s, and real OpenAlex/CORE metrics. |
 | **arXiv HTML5 full-text extraction (`--fetch-fulltext`)** | **26–49 KB clean MD/paper** | Real sections & LaTeX `<math alttext>` extracted with Python's `html.parser` — no `pypdf`. |
-| **Offline unit test suite (`unittest`)** | **79/79 pass** | Deterministic XML/JSON fixtures; runs identically in CI on Linux, Windows & macOS. |
+| **Offline unit test suite (`unittest`)** | **81/81 pass** | Deterministic XML/JSON fixtures; runs identically in CI on Linux, Windows & macOS. |
 
 ---
 
@@ -292,14 +293,14 @@ Both scripts can also be run directly in your terminal or CI pipelines without a
 <summary><b>Click to expand standalone CLI examples (`search_papers.py` & `build_bib.py`)</b></summary>
 
 ```powershell
-# 1. Multi-source search + filters + topic tag + arXiv HTML5 full-text extraction
+# 1. Multi-source search + topic workspace isolation (--topic) + arXiv HTML5 full-text extraction
 python "scripts/search_papers.py" `
   --query "retrieval augmented generation citation verification" `
   --source all `
   --limit 8 `
   --year-from 2022 `
   --min-citations 5 `
-  --tag "rag-audit" `
+  --topic "rag-audit" `
   --fetch-fulltext
 
 # 2. Backward + forward citation snowballing from a DOI, OpenAlex ID (W...), or arXiv ID
@@ -329,7 +330,7 @@ python "scripts/search_papers.py" --doctor
 python "scripts/search_papers.py" --clear-cache
 
 # 6. Dedupe, update matrix (--style ieee|apa|acm), populate analytical notes, export RIS & PRISMA 2020
-python "scripts/build_bib.py" --lang en --style apa --notes-json "paper-research/.cache/notes_batch.json" --export-ris --export-prisma
+python "scripts/build_bib.py" --topic "rag-audit" --lang en --style apa --notes-json "paper-research/rag-audit/.cache/notes_batch.json" --export-ris --export-prisma
 
 # 7. Check DOI/URL link reachability across paper-research/references.bib
 python "scripts/build_bib.py" --check-links
@@ -345,7 +346,7 @@ python "scripts/build_bib.py" --prune-bib "paper-research/drafts/related_work.te
 
 ## Testing & Verification
 
-All 79 unit tests run **100% offline** using realistic XML/JSON fixtures and are verified via GitHub Actions across **Ubuntu 22.04, Windows, and macOS** on Python **3.10, 3.12, and 3.13** ([.github/workflows/test.yml](./.github/workflows/test.yml)):
+All 81 unit tests run **100% offline** using realistic XML/JSON fixtures and are verified via GitHub Actions across **Ubuntu 22.04, Windows, and macOS** on Python **3.10, 3.12, and 3.13** ([.github/workflows/test.yml](./.github/workflows/test.yml)):
 
 ```bash
 python -m unittest discover -s tests -v

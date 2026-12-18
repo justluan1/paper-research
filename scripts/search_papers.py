@@ -41,6 +41,8 @@ from _common import (  # noqa: E402
     normalize_arxiv_id,
     normalize_doi,
     normalize_whitespace,
+    resolve_topic_out_dir,
+    slugify_topic,
     to_ascii_slug as _to_ascii_slug,
     write_text as _write_text,
 )
@@ -2259,6 +2261,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Root output directory for paper-research artifacts (default: paper-research).",
     )
     parser.add_argument(
+        "--topic",
+        default="",
+        help=(
+            "Optional topic subfolder slug inside --out-dir (e.g. 'pure-mpc' -> "
+            "paper-research/pure-mpc/) to isolate multi-topic searches and prevent overwrites."
+        ),
+    )
+    parser.add_argument(
         "--out-file",
         default="search_results.json",
         help="Output JSON filename inside <out-dir>/.cache/ (default: search_results.json).",
@@ -2384,7 +2394,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
 
-    out_dir = Path(args.out_dir)
+    out_dir = resolve_topic_out_dir(args.out_dir, args.topic)
     if args.doctor:
         checks = run_doctor(out_dir)
         for name, ok, detail in checks:
@@ -2429,7 +2439,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
 
-    clean_tag = normalize_whitespace(args.tag)
+    topic_slug = slugify_topic(args.topic)
+    clean_tag = normalize_whitespace(args.tag) or topic_slug
     query_str = args.query.strip()
     snowball_str = args.snowball.strip() if args.snowball else ""
 

@@ -16,7 +16,7 @@
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 [![Dependencies: stdlib only](https://img.shields.io/badge/dependencies-stdlib%20only-brightgreen.svg)](#vì-sao-chọn-paper-research)
 [![Agent Skills Standard](https://img.shields.io/badge/Agent%20Skills-SKILL.md-8A2BE2.svg)](#cài-đặt-đa-ide)
-[![Tests: 79 Offline Passing](https://img.shields.io/badge/tests-79%20offline%20passing-success.svg)](#kiểm-thử--xác-minh)
+[![Tests: 81 Offline Passing](https://img.shields.io/badge/tests-81%20offline%20passing-success.svg)](#kiểm-thử--xác-minh)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](./LICENSE)
 
 [Dùng ngay](#chỉ-cần-hỏi-tự-nhiên) · [Cài đặt đa IDE](#cài-đặt-đa-ide) · [So sánh](#vì-sao-chọn-paper-research) · [Benchmark](#benchmark-thực-đo) · [Kiến trúc](#kiến-trúc-hệ-thống) · [CLI nâng cao](#hướng-dẫn-cli-nâng-cao)
@@ -65,16 +65,17 @@ Toàn bộ kết quả được gom gọn vào duy nhất 1 thư mục `paper-re
 ```text
 <your-project>/
 └── paper-research/
-    ├── literature_matrix.md   # Bảng gọn 8 cột (tự trích tóm tắt thật + chỉ số OpenAlex/CORE)
-    ├── references.bib         # BibTeX sạch, khử trùng lặp, escape LaTeX (chuẩn gốc tiếng Anh)
-    ├── papers.ris             # Xuất Zotero / Mendeley định dạng RIS (tùy chọn)
-    ├── prisma_summary.md      # Bảng tổng hợp & sơ đồ luồng PRISMA 2020 (tùy chọn, --export-prisma)
-    ├── novelty_report.md      # 1 file duy nhất đánh giá độ mới & research gap (ghi đè tại chỗ)
-    ├── research_log.md        # Nhật ký truy vấn giúp tái lập quá trình tìm kiếm
-    ├── fulltext/              # Toàn văn Markdown trích từ arXiv HTML5 (thuần Python stdlib)
-    ├── pdfs/                  # PDF Open Access tải về (<cite_key>.pdf)
-    ├── drafts/                # Chỉ tạo khi bạn chủ động yêu cầu viết nháp/mục bài báo
-    └── .cache/                # JSON lưu full abstract, screening_stats.json, analysis_notes.json & cache cùng ngày
+    └── <topic-slug>/              # Thư mục con riêng từng chủ đề (--topic <slug>; tránh trộn & ghi đè)
+        ├── literature_matrix.md   # Bảng gọn 8 cột (tự trích tóm tắt thật + chỉ số OpenAlex/CORE)
+        ├── references.bib         # BibTeX sạch, khử trùng lặp, escape LaTeX (chuẩn gốc tiếng Anh)
+        ├── papers.ris             # Xuất Zotero / Mendeley định dạng RIS (tùy chọn)
+        ├── prisma_summary.md      # Bảng tổng hợp & sơ đồ luồng PRISMA 2020 (tùy chọn, --export-prisma)
+        ├── novelty_report.md      # 1 file đánh giá độ mới & research gap riêng theo từng chủ đề
+        ├── research_log.md        # Nhật ký truy vấn giúp tái lập quá trình tìm kiếm
+        ├── fulltext/              # Toàn văn Markdown trích từ arXiv HTML5 (thuần Python stdlib)
+        ├── pdfs/                  # PDF Open Access tải về (<cite_key>.pdf)
+        ├── drafts/                # Chỉ tạo khi bạn chủ động yêu cầu viết nháp/mục bài báo
+        └── .cache/                # JSON lưu full abstract, screening_stats.json, analysis_notes.json & cache cùng ngày
 ```
 
 ---
@@ -95,7 +96,7 @@ Phần lớn công cụ nghiên cứu học thuật mã nguồn mở thường g
 | **Kiểm chứng trích dẫn cơ học + chặn bài `[RETRACTED]` & cảnh báo scope** | **Có** | RAG nội bộ | Không | Một phần | Không |
 | **Thống kê sàng lọc & xuất sơ đồ PRISMA 2020** | **Có** | Không | Không | Một phần | Không |
 | **Tự bám ngôn ngữ `vi` / `en` (giữ chuẩn `.bib`/`.ris`)** | **Có** | Chỉ qua prompt | Không | Không | Chỉ qua prompt |
-| **Unit test chạy 100% offline** | **Có (79 tests)** | Một phần | Một phần | Tùy skill | Không có |
+| **Unit test chạy 100% offline** | **Có (81 tests)** | Một phần | Một phần | Tùy skill | Không có |
 
 ---
 
@@ -111,7 +112,7 @@ Phần lớn công cụ nghiên cứu học thuật mã nguồn mở thường g
 | **Truy vấn lặp lại cùng ngày (warm cache)** | **0.198 giây (nhanh hơn 23.7×)** | Tránh rate-limit và tăng tốc rõ rệt khi lặp lại các vòng lọc tài liệu. |
 | **Dedupe + BibTeX + Matrix 8 cột + IEEE + RIS** | **0.186 giây** | Gộp cộng dồn, giữ ghi chú tay, `cite_key` và chỉ số OpenAlex/CORE thật. |
 | **Trích toàn văn arXiv HTML5 (`--fetch-fulltext`)** | **26–49 KB Markdown sạch/bài** | Trích trực tiếp tiêu đề mục & công thức LaTeX `<math alttext>` bằng `html.parser` thuần stdlib. |
-| **Bộ unit test offline (`unittest`)** | **79/79 pass** | Fixture XML/JSON ổn định, chạy CI đồng nhất trên Linux, Windows và macOS. |
+| **Bộ unit test offline (`unittest`)** | **81/81 pass** | Fixture XML/JSON ổn định, chạy CI đồng nhất trên Linux, Windows và macOS. |
 
 ---
 
@@ -292,14 +293,14 @@ Cả 2 script đều có thể chạy độc lập trực tiếp từ terminal h
 <summary><b>Mở rộng để xem các lệnh CLI đầy đủ (`search_papers.py` & `build_bib.py`)</b></summary>
 
 ```powershell
-# 1. Tìm kiếm đa nguồn + lọc năm/trích dẫn + gắn tag + trích toàn văn arXiv HTML5
+# 1. Tìm kiếm đa nguồn + tách thư mục chủ đề (--topic) + trích toàn văn arXiv HTML5
 python "scripts/search_papers.py" `
   --query "retrieval augmented generation citation verification" `
   --source all `
   --limit 8 `
   --year-from 2022 `
   --min-citations 5 `
-  --tag "rag-audit" `
+  --topic "rag-audit" `
   --fetch-fulltext
 
 # 2. Snowballing 2 chiều từ DOI, OpenAlex ID (W...) hoặc arXiv ID
@@ -329,7 +330,7 @@ python "scripts/search_papers.py" --doctor
 python "scripts/search_papers.py" --clear-cache
 
 # 6. Khử trùng lặp, đổ phân tích vào matrix (--notes-json), chọn kiểu trích dẫn, xuất RIS & sơ đồ PRISMA 2020
-python "scripts/build_bib.py" --lang vi --style apa --notes-json "paper-research/.cache/notes_batch.json" --export-ris --export-prisma
+python "scripts/build_bib.py" --topic "rag-audit" --lang vi --style apa --notes-json "paper-research/rag-audit/.cache/notes_batch.json" --export-ris --export-prisma
 
 # 7. Kiểm tra link DOI/URL trong paper-research/references.bib
 python "scripts/build_bib.py" --check-links
@@ -345,7 +346,7 @@ python "scripts/build_bib.py" --prune-bib "paper-research/drafts/related_work.te
 
 ## Kiểm thử & Xác minh
 
-Toàn bộ **79 unit test** chạy **100% offline** bằng fixture XML/JSON và được kiểm tra tự động qua GitHub Actions trên **Ubuntu 22.04, Windows và macOS** với Python **3.10, 3.12 và 3.13** ([.github/workflows/test.yml](./.github/workflows/test.yml)):
+Toàn bộ **81 unit test** chạy **100% offline** bằng fixture XML/JSON và được kiểm tra tự động qua GitHub Actions trên **Ubuntu 22.04, Windows và macOS** với Python **3.10, 3.12 và 3.13** ([.github/workflows/test.yml](./.github/workflows/test.yml)):
 
 ```bash
 python -m unittest discover -s tests -v

@@ -140,6 +140,30 @@ def generate_cite_key_from_parts(
     return candidate
 
 
+def slugify_topic(raw: str | None, max_len: int = 48) -> str:
+    """Convert a topic name into a safe, portable lowercase kebab-case folder slug."""
+    if not raw:
+        return ""
+    text = raw.replace("đ", "d").replace("Đ", "D")
+    decomposed = unicodedata.normalize("NFKD", text)
+    ascii_only = decomposed.encode("ascii", "ignore").decode("ascii").lower()
+    slug = re.sub(r"[^a-z0-9]+", "-", ascii_only).strip("-")
+    if max_len > 0 and len(slug) > max_len:
+        slug = slug[:max_len].rstrip("-")
+    return slug
+
+
+def resolve_topic_out_dir(out_dir: str | Path, topic: str | None = None) -> Path:
+    """Resolve <out-dir>/<topic-slug> when topic is given, avoiding double-nesting."""
+    base = Path(out_dir)
+    slug = slugify_topic(topic)
+    if not slug:
+        return base
+    if base.name.lower() == slug:
+        return base
+    return base / slug
+
+
 def build_user_agent() -> str:
     """Build a polite HTTP User-Agent, optionally enriched with PAPER_RESEARCH_EMAIL."""
     email = os.environ.get("PAPER_RESEARCH_EMAIL", "").strip()

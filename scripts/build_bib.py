@@ -37,6 +37,7 @@ from _common import (  # noqa: E402
     normalize_doi,
     normalize_title,
     normalize_whitespace,
+    resolve_topic_out_dir,
     to_ascii_slug,
     write_text as _write_text,
 )
@@ -2198,6 +2199,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Target paper-research directory (default: paper-research).",
     )
     parser.add_argument(
+        "--topic",
+        default="",
+        help=(
+            "Optional topic subfolder slug inside --out-dir (e.g. 'pure-mpc' -> "
+            "paper-research/pure-mpc/) matching search_papers.py --topic."
+        ),
+    )
+    parser.add_argument(
         "--bib-file",
         default="references.bib",
         help="BibTeX filename inside --out-dir (default: references.bib).",
@@ -2295,7 +2304,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
 
-    out_dir = Path(args.out_dir)
+    out_dir = resolve_topic_out_dir(args.out_dir, args.topic)
     bib_path = out_dir / args.bib_file
     matrix_path = out_dir / args.matrix_file
     ris_path = out_dir / args.ris_file

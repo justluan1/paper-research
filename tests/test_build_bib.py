@@ -1288,6 +1288,51 @@ class TestV112NotesAndAbstractStates(unittest.TestCase):
             mat = (out_dir / "literature_matrix.md").read_text(encoding="utf-8")
             self.assertIn("Nature · 2yr-IF: 21.6 (h=1985)", mat)
 
+    def test_multi_topic_isolation_prevents_mixing_and_overwrites(self) -> None:
+        or_bytes = (FIXTURES_DIR / "openreview_sample.json").read_bytes()
+        epmc_bytes = (FIXTURES_DIR / "epmc_sample.json").read_bytes()
+
+        def fake_fetch(url: str, headers=None, timeout: int = 15, **kwargs) -> bytes:
+            _ = (headers, timeout, kwargs)
+            return or_bytes if "openreview.net" in url else epmc_bytes
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root_out = Path(tmp) / "paper-research"
+            with mock.patch.object(sp, "fetch_url", side_effect=fake_fetch), mock.patch.object(
+                sp, "rank_venue", side_effect=lambda venue, *a, **k: "None"
+            ):
+                self.assertEqual(
+                    sp.main(
+                        ["--query", "verification", "--source", "openreview", "--year-from", "2025", "--topic", "RAG Audit", "--out-dir", str(root_out)]
+                    ),
+                    0,
+                )
+                self.assertEqual(
+                    sp.main(
+                        ["--query", "oncology", "--source", "epmc", "--year-from", "2024", "--topic", "Clinical LLM", "--out-dir", str(root_out)]
+                    ),
+                    0,
+                )
+
+            with mock.patch.object(bb, "rank_venue", return_value="None"):
+                self.assertEqual(bb.main(["--out-dir", str(root_out), "--topic", "RAG Audit"]), 0)
+                self.assertEqual(bb.main(["--out-dir", str(root_out), "--topic", "Clinical LLM"]), 0)
+
+            rag_dir = root_out / "rag-audit"
+            clin_dir = root_out / "clinical-llm"
+            self.assertTrue((rag_dir / "references.bib").exists())
+            self.assertTrue((clin_dir / "references.bib").exists())
+
+            rag_mat = (rag_dir / "literature_matrix.md").read_text(encoding="utf-8")
+            clin_mat = (clin_dir / "literature_matrix.md").read_text(encoding="utf-8")
+            self.assertIn("rostova2025grounded", rag_mat)
+            self.assertIn("| rag-audit |", rag_mat)
+            self.assertNotIn("patel2024clinical", rag_mat)
+
+            self.assertIn("patel2024clinical", clin_mat)
+            self.assertIn("| clinical-llm |", clin_mat)
+            self.assertNotIn("rostova2025grounded", clin_mat)
+
 
 if __name__ == "__main__":
     unittest.main()

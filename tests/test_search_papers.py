@@ -1130,6 +1130,17 @@ class TestV111SearchFeatures(unittest.TestCase):
         for expected in ("arXiv", "OpenAlex", "Crossref", "OpenReview", "Europe PMC"):
             self.assertIn(expected, names)
 
+    def test_topic_slugification_path_safety_and_resolution(self) -> None:
+        self.assertEqual(sp.slugify_topic("Điều khiển MPC thuần!"), "dieu-khien-mpc-thuan")
+        self.assertEqual(sp.slugify_topic("../../etc/passwd"), "etc-passwd")
+        self.assertEqual(sp.slugify_topic("   "), "")
+
+        base = Path("paper-research")
+        self.assertEqual(sp.resolve_topic_out_dir(base, ""), base)
+        self.assertEqual(sp.resolve_topic_out_dir(base, "Pure MPC"), base / "pure-mpc")
+        # Avoids double-nesting when out-dir already ends with the topic slug.
+        self.assertEqual(sp.resolve_topic_out_dir(base / "pure-mpc", "pure-mpc"), base / "pure-mpc")
+
 
 if __name__ == "__main__":
     unittest.main()
