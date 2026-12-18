@@ -702,10 +702,22 @@ class TestV11SearchFeatures(unittest.TestCase):
         result = vr.journal_quartile("1234-567X", fetcher=lambda *a, **k: json.dumps(payload).encode())
         self.assertEqual(result, "Q1")
 
-    def test_openalex_journal_lookup_without_percentile_is_none(self) -> None:
-        payload = {"summary_stats": {"2yr_mean_citedness": 5.2}}
-        result = vr.journal_quartile("1234-567X", fetcher=lambda *a, **k: json.dumps(payload).encode())
-        self.assertEqual(result, "None")
+    def test_openalex_journal_lookup_uses_real_summary_stats_and_empty_is_none(self) -> None:
+        nature_payload = {"summary_stats": {"2yr_mean_citedness": 21.59, "h_index": 1985}}
+        self.assertEqual(
+            vr.journal_quartile("0028-0836", fetcher=lambda *a, **k: json.dumps(nature_payload).encode()),
+            "2yr-IF: 21.6 (h=1985)",
+        )
+        cites_only = {"summary_stats": {"2yr_mean_citedness": 5.2}}
+        self.assertEqual(
+            vr.journal_quartile("1234-567X", fetcher=lambda *a, **k: json.dumps(cites_only).encode()),
+            "2yr-IF: 5.2",
+        )
+        empty_payload = {"summary_stats": {}}
+        self.assertEqual(
+            vr.journal_quartile("1234-567X", fetcher=lambda *a, **k: json.dumps(empty_payload).encode()),
+            "None",
+        )
 
     def test_conference_rankings_and_unknown_fallback(self) -> None:
         self.assertEqual(vr.conference_ranking("NeurIPS 2025"), "CORE A*")

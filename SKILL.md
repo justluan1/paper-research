@@ -21,7 +21,7 @@ Run evidence-grounded academic research inside a single `paper-research/` folder
 
 ```text
 paper-research/
-├── literature_matrix.md   # 13 cols: metadata, Rank / Quartile, Source Scope, citations, notes
+├── literature_matrix.md   # Compact 8-col matrix (auto-filled summaries, real OpenAlex/CORE metrics)
 ├── references.bib         # Deduplicated, LaTeX-escaped BibTeX (canonical English)
 ├── papers.ris             # Optional Zotero RIS export (--export-ris)
 ├── prisma_summary.md      # Optional PRISMA 2020 summary & ASCII flow (--export-prisma)
@@ -38,7 +38,7 @@ paper-research/
 1. **Silent Parameter Inference (Natural Prompt First):** Users should speak naturally (e.g. *"Find papers related to this topic"*). Never require CLI flags, tags, years, or filenames: silently infer 2–4 academic queries from the prompt and active project context, pick a sensible `--year-from` and short `--tag`, run into `paper-research/`, deduplicate, and update `references.bib` + `literature_matrix.md` automatically.
 2. **Zero Fabrication & Closed-World Citations:** Never invent titles, authors, years, venues, DOIs, vol/no/pp, or metrics. Every `\cite{...}` / `[@key]` MUST exist in `paper-research/references.bib`. Never cite `[RETRACTED]` papers as primary evidence (`--verify-draft` fails on missing or retracted keys). Report API `error`/`empty` honestly.
 3. **Source Scope (`abstract-only` / `pdf-ready` / `full-text`):** Default is `abstract-only`; downloading a PDF sets `pdf-ready`; arXiv HTML5 extraction or confirmed reading sets `full-text`. For `abstract-only` papers, discuss only **topic, scope, and high-level approach** — never extrapolate experimental numbers or ablations.
-4. **Verified Venue Ranking:** Use `Q1`–`Q4` or `CORE A*`–`CORE C` only when the lookup verifies it; use `None` for arXiv preprints and every unknown or unverified venue. Never infer rankings.
+4. **Verified Venue Metrics:** Show `CORE A*`–`CORE C` for verified conferences and real OpenAlex `2yr-IF` / `h-index` for journals; keep arXiv preprints and unverified venues clean (`None`). Never invent quartiles.
 5. **Citation Style:** References support IEEE (default), APA, or ACM. Include one synchronized reference line in matrix, reports, drafts, and chat:
    `[STT/cite_key] Authors, "Title," Venue, vol. X, no. Y, pp. Z, Month Year.`
    Fill **only** real metadata fields; omit missing vol/no/pp/month without guessing, and match `cite_key` in `references.bib`.
@@ -63,8 +63,8 @@ Optional: `--source openreview` / `--source epmc` (or comma-separated with core 
 python "<SKILL_DIR>/scripts/build_bib.py" --out-dir paper-research --lang <vi|en|auto>
 python "<SKILL_DIR>/scripts/build_bib.py" --out-dir paper-research --notes-json "paper-research/.cache/notes_batch.json" --lang <vi|en|auto>
 ```
-- **Mandatory matrix completion:** Read abstracts from `.cache/search_results.json` (and `fulltext/*.md`), write `{cite_key: {method, limitations, relevance}}` to a temp JSON inside `.cache/`, and apply `--notes-json` until **0 unanalyzed entries** remain (persisted in `.cache/analysis_notes.json`). For empty-abstract or `<250`-char snippets, keep `[Inferred: Title + Snippet]` / `[NEEDS FULL-TEXT CHECK]` and never extrapolate metrics.
-- Optional: `--export-ris`, `--export-prisma`, `--check-links`, `--style ieee|apa|acm`, `--verify-draft`, and `--prune-bib <draft>`. Unverified ranks remain `None`.
+- **Enriched matrix & optional flags:** `literature_matrix.md` auto-populates real abstract snippets (never leaving `Chưa phân tích` when abstracts exist). For deep surveys, override with `--notes-json` (`{cite_key: {method, limitations, relevance}}`); keep `[Inferred: Title + Snippet]` / `[NEEDS FULL-TEXT CHECK]` on `<250`-char snippets.
+- Optional: `--no-matrix`, `--export-matrix`, `--export-ris`, `--export-prisma`, `--check-links`, `--style ieee|apa|acm`, `--verify-draft`, and `--prune-bib <draft>`.
 
 ### Phase 3 — Two Modes: Quick Search vs. Novelty / Deep Survey
 - **Quick Search** (user only asks to find/list papers): stop after Phase 2 once `literature_matrix.md` is completely populated (skip creating `novelty_report.md`).

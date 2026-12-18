@@ -16,7 +16,7 @@
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 [![Dependencies: stdlib only](https://img.shields.io/badge/dependencies-stdlib%20only-brightgreen.svg)](#why-paper-research)
 [![Agent Skills Standard](https://img.shields.io/badge/Agent%20Skills-SKILL.md-8A2BE2.svg)](#multi-ide-installation)
-[![Tests: 78 Offline Passing](https://img.shields.io/badge/tests-78%20offline%20passing-success.svg)](#testing--verification)
+[![Tests: 79 Offline Passing](https://img.shields.io/badge/tests-79%20offline%20passing-success.svg)](#testing--verification)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](./LICENSE)
 
 [Quickstart](#just-talk-naturally) · [Multi-IDE Install](#multi-ide-installation) · [Comparison](#why-paper-research) · [Benchmarks](#benchmarks) · [Architecture](#architecture) · [CLI Reference](#advanced-cli-reference)
@@ -65,7 +65,7 @@ Everything stays organized inside a single `paper-research/` folder in your acti
 ```text
 <your-project>/
 └── paper-research/
-    ├── literature_matrix.md   # 13-col matrix with Rank / Quartile
+    ├── literature_matrix.md   # Compact 8-col matrix (auto-filled summaries + OpenAlex/CORE metrics)
     ├── references.bib         # Deduplicated, LaTeX-escaped BibTeX (canonical English)
     ├── papers.ris             # Optional Zotero / Mendeley RIS export
     ├── prisma_summary.md      # Optional PRISMA 2020 summary table & ASCII flow (--export-prisma)
@@ -95,7 +95,7 @@ Most open-source academic research tools either break on heavy Python/Node depen
 | **Mechanical draft citation audit + `[RETRACTED]` & scope checks** | **Yes** | Built-in RAG | No | Partial | No |
 | **PRISMA 2020 screening telemetry & flow export** | **Yes** | No | No | Partial | No |
 | **Auto `vi` / `en` adaptation (canonical `.bib`/`.ris`)** | **Yes** | Prompt only | No | No | Prompt only |
-| **100% offline deterministic unit test suite** | **Yes (78 tests)** | Partial | Partial | Varies | N/A |
+| **100% offline deterministic unit test suite** | **Yes (79 tests)** | Partial | Partial | Varies | N/A |
 
 ---
 
@@ -109,9 +109,9 @@ Measured locally on **Windows 11 · Python 3.15.2 · 100% stdlib** (live query: 
 | **Stdout vs. JSON token reduction** | **622 tok vs. 7,383 tok (-91.6%)** | Prints 1 line/paper to stdout while preserving 100% full abstracts in `.cache/` for scripts. |
 | **Cold 3-source live search** (arXiv + OpenAlex + Crossref) | **4.69 s** | Resilient retry/backoff + per-source fault isolation with zero paid keys. |
 | **Warm same-day cache hit** | **0.198 s (23.7× faster)** | Eliminates redundant API calls and rate-limit errors during iterative exploration. |
-| **Dedupe + BibTeX + 13-col Matrix + IEEE + RIS** | **0.186 s** | Incremental merges preserve manual notes, `cite_key`s, and verified venue rank data. |
+| **Dedupe + BibTeX + 8-col Matrix + IEEE + RIS** | **0.186 s** | Incremental merges preserve manual notes, `cite_key`s, and real OpenAlex/CORE metrics. |
 | **arXiv HTML5 full-text extraction (`--fetch-fulltext`)** | **26–49 KB clean MD/paper** | Real sections & LaTeX `<math alttext>` extracted with Python's `html.parser` — no `pypdf`. |
-| **Offline unit test suite (`unittest`)** | **78/78 pass** | Deterministic XML/JSON fixtures; runs identically in CI on Linux, Windows & macOS. |
+| **Offline unit test suite (`unittest`)** | **79/79 pass** | Deterministic XML/JSON fixtures; runs identically in CI on Linux, Windows & macOS. |
 
 ---
 
@@ -261,7 +261,7 @@ flowchart LR
     B -->|"Dedupe + Preprint->Published + % [RETRACTED]"| BIB["paper-research/references.bib"]
     B -->|"--export-ris"| RIS["paper-research/papers.ris"]
     B -->|"--export-prisma"| PRI["paper-research/prisma_summary.md"]
-    B -->|"13-col + Rank + Scope + [RETRACTED]"| MAT["paper-research/literature_matrix.md"]
+    B -->|"8-col + OpenAlex/CORE Metrics + Auto Summary + [RETRACTED]"| MAT["paper-research/literature_matrix.md"]
     BIB & MAT --> A
     A -->|"2. In-place Novelty Report"| NOV["paper-research/novelty_report.md"]
     A -->|"3. On-demand Drafting & Review (reviewer_rubric.md)"| DRF["paper-research/drafts/*.tex / *.md"]
@@ -274,7 +274,7 @@ flowchart LR
    - Closed-world citation rule: every `\cite{...}` or `[@key]` must exist in `paper-research/references.bib`.
    - Retracted-paper hygiene: OpenAlex (`is_retracted`), Crossref (`updated-by`, `relation.is-retracted-by`, `update-to` — ignoring normal errata/corrections), and Europe PMC (`pubTypeList`) flag retracted works with `[RETRACTED]` in stdout/matrix and `% [RETRACTED]` in `references.bib`.
    - Strict `Source Scope`: `abstract-only` by default, `pdf-ready` after PDF download, and `full-text` after arXiv HTML5 extraction or confirmed reading.
-   - Venue ranks use the embedded CORE 2023 list and explicit OpenAlex percentiles only; unavailable/unverified values, arXiv preprints, and withdrawn/submitted OpenReview drafts are `None`.
+   - Venue metrics use the embedded CORE 2023 list (`CORE A*`–`CORE C`) and real OpenAlex journal stats (`2yr-IF`, `h-index`); arXiv preprints and unverified venues stay clean (`None`) — quartiles are never guessed.
    - Citation formatting supports IEEE (default), APA, and ACM; missing metadata is omitted, never guessed.
    - On-demand peer-review & rebuttal checklist (`references/reviewer_rubric.md`) enforces evidence-locked critiques without fabricated review scores or metrics.
 2. **Mechanical Verification Layer (`scripts/build_bib.py`):**
@@ -345,7 +345,7 @@ python "scripts/build_bib.py" --prune-bib "paper-research/drafts/related_work.te
 
 ## Testing & Verification
 
-All 78 unit tests run **100% offline** using realistic XML/JSON fixtures and are verified via GitHub Actions across **Ubuntu 22.04, Windows, and macOS** on Python **3.10, 3.12, and 3.13** ([.github/workflows/test.yml](./.github/workflows/test.yml)):
+All 79 unit tests run **100% offline** using realistic XML/JSON fixtures and are verified via GitHub Actions across **Ubuntu 22.04, Windows, and macOS** on Python **3.10, 3.12, and 3.13** ([.github/workflows/test.yml](./.github/workflows/test.yml)):
 
 ```bash
 python -m unittest discover -s tests -v
@@ -370,8 +370,8 @@ paper-research/
 ├── scripts/
 │   ├── _common.py                    # Shared normalization, User-Agent & canonical cite_key engine
 │   ├── search_papers.py              # 5-source retrieval, retractions, BM25, snowball, PRISMA telemetry, PDF/fulltext
-│   ├── _venue_rank.py                # Conservative OpenAlex quartile and CORE ranking lookup
-│   └── build_bib.py                  # BibTeX/RIS, 13-col matrix, PRISMA 2020 export, styles, prune & draft audit
+│   ├── _venue_rank.py                # Verified OpenAlex journal metrics (2yr-IF, h-index) and CORE conference ranks
+│   └── build_bib.py                  # BibTeX/RIS, compact 8-col matrix, PRISMA 2020 export, styles, prune & draft audit
 ├── references/
 │   ├── benchmark_insights.md         # Architectural distillation from 55+ open-source research repos
 │   ├── paper_outline.md              # Novelty report template, academic outline & pre-submission checklist

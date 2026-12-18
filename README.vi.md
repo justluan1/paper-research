@@ -16,7 +16,7 @@
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 [![Dependencies: stdlib only](https://img.shields.io/badge/dependencies-stdlib%20only-brightgreen.svg)](#vì-sao-chọn-paper-research)
 [![Agent Skills Standard](https://img.shields.io/badge/Agent%20Skills-SKILL.md-8A2BE2.svg)](#cài-đặt-đa-ide)
-[![Tests: 78 Offline Passing](https://img.shields.io/badge/tests-78%20offline%20passing-success.svg)](#kiểm-thử--xác-minh)
+[![Tests: 79 Offline Passing](https://img.shields.io/badge/tests-79%20offline%20passing-success.svg)](#kiểm-thử--xác-minh)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](./LICENSE)
 
 [Dùng ngay](#chỉ-cần-hỏi-tự-nhiên) · [Cài đặt đa IDE](#cài-đặt-đa-ide) · [So sánh](#vì-sao-chọn-paper-research) · [Benchmark](#benchmark-thực-đo) · [Kiến trúc](#kiến-trúc-hệ-thống) · [CLI nâng cao](#hướng-dẫn-cli-nâng-cao)
@@ -65,7 +65,7 @@ Toàn bộ kết quả được gom gọn vào duy nhất 1 thư mục `paper-re
 ```text
 <your-project>/
 └── paper-research/
-    ├── literature_matrix.md   # Bảng 13 cột, có Rank / Quartile
+    ├── literature_matrix.md   # Bảng gọn 8 cột (tự trích tóm tắt thật + chỉ số OpenAlex/CORE)
     ├── references.bib         # BibTeX sạch, khử trùng lặp, escape LaTeX (chuẩn gốc tiếng Anh)
     ├── papers.ris             # Xuất Zotero / Mendeley định dạng RIS (tùy chọn)
     ├── prisma_summary.md      # Bảng tổng hợp & sơ đồ luồng PRISMA 2020 (tùy chọn, --export-prisma)
@@ -95,7 +95,7 @@ Phần lớn công cụ nghiên cứu học thuật mã nguồn mở thường g
 | **Kiểm chứng trích dẫn cơ học + chặn bài `[RETRACTED]` & cảnh báo scope** | **Có** | RAG nội bộ | Không | Một phần | Không |
 | **Thống kê sàng lọc & xuất sơ đồ PRISMA 2020** | **Có** | Không | Không | Một phần | Không |
 | **Tự bám ngôn ngữ `vi` / `en` (giữ chuẩn `.bib`/`.ris`)** | **Có** | Chỉ qua prompt | Không | Không | Chỉ qua prompt |
-| **Unit test chạy 100% offline** | **Có (78 tests)** | Một phần | Một phần | Tùy skill | Không có |
+| **Unit test chạy 100% offline** | **Có (79 tests)** | Một phần | Một phần | Tùy skill | Không có |
 
 ---
 
@@ -109,9 +109,9 @@ Phần lớn công cụ nghiên cứu học thuật mã nguồn mở thường g
 | **Giảm token stdout so với JSON đầy đủ** | **622 tok vs. 7,383 tok (-91.6%)** | Stdout chỉ in gọn 1 dòng/bài, còn toàn bộ abstract giữ nguyên trong `.cache/` cho script. |
 | **Truy vấn live 3 nguồn (lần đầu / cold)** | **4.69 giây** | Retry/backoff thông minh, cô lập lỗi từng nguồn, không cần API key trả phí. |
 | **Truy vấn lặp lại cùng ngày (warm cache)** | **0.198 giây (nhanh hơn 23.7×)** | Tránh rate-limit và tăng tốc rõ rệt khi lặp lại các vòng lọc tài liệu. |
-| **Dedupe + BibTeX + Matrix 13 cột + IEEE + RIS** | **0.186 giây** | Gộp cộng dồn, giữ ghi chú tay, `cite_key` và xếp hạng đã xác minh. |
+| **Dedupe + BibTeX + Matrix 8 cột + IEEE + RIS** | **0.186 giây** | Gộp cộng dồn, giữ ghi chú tay, `cite_key` và chỉ số OpenAlex/CORE thật. |
 | **Trích toàn văn arXiv HTML5 (`--fetch-fulltext`)** | **26–49 KB Markdown sạch/bài** | Trích trực tiếp tiêu đề mục & công thức LaTeX `<math alttext>` bằng `html.parser` thuần stdlib. |
-| **Bộ unit test offline (`unittest`)** | **78/78 pass** | Fixture XML/JSON ổn định, chạy CI đồng nhất trên Linux, Windows và macOS. |
+| **Bộ unit test offline (`unittest`)** | **79/79 pass** | Fixture XML/JSON ổn định, chạy CI đồng nhất trên Linux, Windows và macOS. |
 
 ---
 
@@ -261,7 +261,7 @@ flowchart LR
     B -->|"Dedupe + Preprint->Published + % [RETRACTED]"| BIB["paper-research/references.bib"]
     B -->|"--export-ris"| RIS["paper-research/papers.ris"]
     B -->|"--export-prisma"| PRI["paper-research/prisma_summary.md"]
-    B -->|"13 cột + Rank + Scope + [RETRACTED]"| MAT["paper-research/literature_matrix.md"]
+    B -->|"8 cột + Chỉ số OpenAlex/CORE + Tóm tắt tự động + [RETRACTED]"| MAT["paper-research/literature_matrix.md"]
     BIB & MAT --> A
     A -->|"2. Novelty Report tại chỗ"| NOV["paper-research/novelty_report.md"]
     A -->|"3. Soạn thảo & Phản biện (reviewer_rubric.md)"| DRF["paper-research/drafts/*.tex / *.md"]
@@ -274,7 +274,7 @@ flowchart LR
    - Quy tắc trích dẫn đóng: mọi `\cite{...}` hoặc `[@key]` bắt buộc tồn tại trong `paper-research/references.bib`.
    - Phát hiện bài bị rút (`[RETRACTED]`): kiểm tra tự động qua OpenAlex (`is_retracted`), Crossref (`updated-by`, `relation.is-retracted-by`, `update-to` — không nhận nhầm erratum/correction) và Europe PMC (`pubTypeList`), lưu bền vững `% [RETRACTED]` trực tiếp trong `references.bib`.
    - `Source Scope`: mặc định `abstract-only`, thành `pdf-ready` sau khi tải PDF và `full-text` sau khi trích arXiv HTML5 hoặc xác nhận đã đọc.
-   - Xếp hạng dùng danh sách CORE 2023 nhúng và percentile OpenAlex tường minh; dữ liệu thiếu/chưa xác minh, arXiv preprint và bài OpenReview chưa chấp nhận luôn là `None`.
+   - Chỉ số nguồn dùng bảng CORE 2023 (`CORE A*`–`CORE C`) cho hội nghị và chỉ số thật từ OpenAlex (`2yr-IF`, `h-index`) cho tạp chí; arXiv preprint và nguồn chưa xác minh giữ sạch (`None`), không tự đoán Q1–Q4.
    - Hỗ trợ kiểu trích dẫn IEEE (mặc định), APA và ACM; thiếu metadata sẽ được bỏ qua, không đoán.
    - Bộ tiêu chí phản biện & rebuttal (`references/reviewer_rubric.md`, chỉ nạp khi cần) giúp mô phỏng Reviewer 2 hoặc viết phản hồi mà không bịa điểm hay số liệu.
 2. **Tầng kiểm chứng cơ học (`scripts/build_bib.py`):**
@@ -345,7 +345,7 @@ python "scripts/build_bib.py" --prune-bib "paper-research/drafts/related_work.te
 
 ## Kiểm thử & Xác minh
 
-Toàn bộ **78 unit test** chạy **100% offline** bằng fixture XML/JSON và được kiểm tra tự động qua GitHub Actions trên **Ubuntu 22.04, Windows và macOS** với Python **3.10, 3.12 và 3.13** ([.github/workflows/test.yml](./.github/workflows/test.yml)):
+Toàn bộ **79 unit test** chạy **100% offline** bằng fixture XML/JSON và được kiểm tra tự động qua GitHub Actions trên **Ubuntu 22.04, Windows và macOS** với Python **3.10, 3.12 và 3.13** ([.github/workflows/test.yml](./.github/workflows/test.yml)):
 
 ```bash
 python -m unittest discover -s tests -v
@@ -370,8 +370,8 @@ paper-research/
 ├── scripts/
 │   ├── _common.py                    # Hàm chuẩn hóa, User-Agent & sinh cite_key dùng chung
 │   ├── search_papers.py              # Quét 5 nguồn, phát hiện rút bài, BM25, snowball, telemetry PRISMA, PDF/fulltext
-│   ├── _venue_rank.py                # Tra quartile OpenAlex và CORE theo hướng bảo thủ
-│   └── build_bib.py                  # BibTeX/RIS, matrix 13 cột, xuất PRISMA 2020, style, prune & kiểm tra bản thảo
+│   ├── _venue_rank.py                # Tra chỉ số OpenAlex thật (2yr-IF, h-index) và hạng hội nghị CORE
+│   └── build_bib.py                  # BibTeX/RIS, matrix gọn 8 cột, xuất PRISMA 2020, style, prune & kiểm tra bản thảo
 ├── references/
 │   ├── benchmark_insights.md         # Tổng hợp tinh hoa từ 55+ repo nghiên cứu mã nguồn mở
 │   ├── paper_outline.md              # Mẫu novelty report, khung bài báo học thuật & checklist trước khi nộp

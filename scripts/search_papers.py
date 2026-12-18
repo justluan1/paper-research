@@ -44,7 +44,7 @@ from _common import (  # noqa: E402
     to_ascii_slug as _to_ascii_slug,
     write_text as _write_text,
 )
-from _venue_rank import VALID_RANKS, conference_ranking, rank_venue  # noqa: E402
+from _venue_rank import VALID_RANKS, conference_ranking, is_valid_rank, rank_venue  # noqa: E402
 
 DEFAULT_ALL_SOURCES = ("arxiv", "openalex", "crossref")
 VALID_SOURCES = ("arxiv", "openalex", "crossref", "openreview", "epmc")
@@ -55,6 +55,7 @@ FULLTEXT_SUBDIR = "fulltext"
 RESEARCH_LOG_FILE = "research_log.md"
 SCREENING_STATS_FILE = "screening_stats.json"
 ANALYSIS_NOTES_FILE = "analysis_notes.json"
+PAPERS_STATE_FILE = "papers_state.json"
 
 ARXIV_API_URL = "https://export.arxiv.org/api/query"
 OPENALEX_API_URL = "https://api.openalex.org/works"
@@ -363,7 +364,8 @@ def parse_openalex_json(payload: dict[str, Any], abstract_chars: int = 0) -> lis
         source_obj = primary_loc.get("source") or {}
         venue = normalize_whitespace(source_obj.get("display_name"))
         raw_issns = source_obj.get("issn") or []
-        issn_value = raw_issns[0] if isinstance(raw_issns, list) and raw_issns else raw_issns
+        issn_l = source_obj.get("issn_l")
+        issn_value = issn_l or (raw_issns[0] if isinstance(raw_issns, list) and raw_issns else raw_issns)
         issn = normalize_whitespace(str(issn_value or ""))
 
         doi = normalize_doi(item.get("doi"))
@@ -2399,6 +2401,7 @@ def main(argv: list[str] | None = None) -> int:
                     cache_dir / "search_results.json",
                     cache_dir / SCREENING_STATS_FILE,
                     cache_dir / ANALYSIS_NOTES_FILE,
+                    cache_dir / PAPERS_STATE_FILE,
                 ]
             ):
                 if path.is_file():
@@ -2520,7 +2523,7 @@ def main(argv: list[str] | None = None) -> int:
         is_preprint = bool(re.search(r"\barxiv\b", venue, re.IGNORECASE))
         if is_preprint:
             paper["rank_quartile"] = "None"
-        elif paper.get("rank_quartile") not in VALID_RANKS:
+        elif not is_valid_rank(str(paper.get("rank_quartile") or "")):
             paper["rank_quartile"] = rank_venue(
                 venue,
                 str(paper.get("issn") or ""),

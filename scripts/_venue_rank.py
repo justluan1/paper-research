@@ -56,6 +56,40 @@ _NON_ACCEPTED_RE = re.compile(
     re.IGNORECASE,
 )
 _ISSN_RE = re.compile(r"^\d{4}-?\d{3}[\dX]$", re.IGNORECASE)
+_METRIC_RANK_RE = re.compile(r"^(?:2yr-IF:\s*\d+(?:\.\d+)?(?:\s*\(h=\d+\))?|h=\d+)$")
+
+
+def is_valid_rank(value: str | None) -> bool:
+    """Return True if value is a verified CORE/quartile rank, OpenAlex venue metric, or None."""
+    if not value:
+        return False
+    return value in VALID_RANKS or bool(_METRIC_RANK_RE.match(value.strip()))
+
+
+def format_openalex_source_metrics(source: dict) -> str:
+    """Format verified OpenAlex source metrics (2yr_mean_citedness, h_index) without inventing quartiles."""
+    stats = source.get("summary_stats")
+    if not isinstance(stats, dict):
+        return "None"
+    raw_cites = stats.get("2yr_mean_citedness")
+    raw_h = stats.get("h_index")
+    mean_cites = (
+        float(raw_cites)
+        if not isinstance(raw_cites, bool) and isinstance(raw_cites, (int, float)) and raw_cites > 0
+        else None
+    )
+    h_index = (
+        int(raw_h)
+        if not isinstance(raw_h, bool) and isinstance(raw_h, int) and raw_h > 0
+        else None
+    )
+    if mean_cites is not None and h_index is not None:
+        return f"2yr-IF: {mean_cites:.1f} (h={h_index})"
+    if mean_cites is not None:
+        return f"2yr-IF: {mean_cites:.1f}"
+    if h_index is not None:
+        return f"h={h_index}"
+    return "None"
 
 
 def quartile_from_percentile(percentile: float | int | None) -> str:
@@ -174,7 +208,10 @@ def journal_quartile(
             except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
                 if attempt < 2:
                     time.sleep(0.1 * (attempt + 1))
-    return quartile_from_percentile(_verified_percentile(source or {}))
+    percentile_rank = quartile_from_percentile(_verified_percentile(source or {}))
+    if percentile_rank != "None":
+        return percentile_rank
+    return format_openalex_source_metrics(source or {})
 
 
 def rank_venue(

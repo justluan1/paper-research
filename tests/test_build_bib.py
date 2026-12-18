@@ -113,14 +113,19 @@ class TestBuildBibCore(unittest.TestCase):
 
             matrix_path = out_dir / "literature_matrix.md"
             matrix_text = matrix_path.read_text(encoding="utf-8")
-            self.assertIn("| Source Scope | Topic/Tag | IEEE Reference |", matrix_text)
+            self.assertIn("| Source Scope | Topic/Tag | Summary / Notes |", matrix_text)
             self.assertIn("| `abstract-only` |", matrix_text)
-            updated_matrix = matrix_text.replace(
-                "| _TBD_ | _TBD_ | _TBD_ |",
-                "| Graph citation audit | Abstract-only eval | Core baseline for gap 1 |",
-                1,
-            ).replace("| `abstract-only` |", "| `full-text` |", 1)
-            matrix_path.write_text(updated_matrix, encoding="utf-8")
+            self.assertNotIn("_TBD_", matrix_text)
+            self.assertIn("We propose an end-to-end citation_verification pipeline", matrix_text)
+            # Manually edit 1 row's summary note + upgrade Source Scope to full-text.
+            lines = matrix_text.splitlines()
+            for idx, ln in enumerate(lines):
+                if "`garcia2024retrieval`" in ln:
+                    parts = ln.split("|")
+                    parts[6] = " `full-text` "
+                    parts[8] = " Graph citation audit — Core baseline for gap 1 "
+                    lines[idx] = "|".join(parts)
+            matrix_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
             oa_recs = sp.parse_openalex_json(
                 json.loads((FIXTURES_DIR / "openalex_sample.json").read_text(encoding="utf-8"))
@@ -147,12 +152,11 @@ class TestBuildBibCore(unittest.TestCase):
             garcia_line = [ln for ln in final_matrix.splitlines() if "`garcia2024retrieval`" in ln][0]
             self.assertIn("| `full-text` |", garcia_line)
             self.assertIn("Graph citation audit", garcia_line)
-            self.assertIn("[garcia2024retrieval]", garcia_line)
             self.assertIn("Core baseline for gap 1", final_matrix)
             self.assertIn("10.1145/3600001.3600002", final_matrix)
             kowalski_line = [ln for ln in final_matrix.splitlines() if "`kowalski2023bibtex`" in ln][0]
             self.assertIn("| `abstract-only` |", kowalski_line)
-            self.assertIn("vol. 60, no. 6, pp. 100123-100139, Nov. 2023.", kowalski_line)
+            self.assertIn("Evaluates LaTeX escaping and key stability.", kowalski_line)
 
     def test_source_scope_legacy_matrix_upgrade_and_json_override(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -203,7 +207,7 @@ class TestBuildBibCore(unittest.TestCase):
             self.assertIn("| `lovelace2025open` |", rendered)
             lovelace_line = [ln for ln in rendered.splitlines() if "`lovelace2025open`" in ln][0]
             self.assertIn("| `full-text` |", lovelace_line)
-            self.assertIn('[lovelace2025open] A. Lovelace, "Open Access Full Text Paper," Open Science Journal, 2025.', lovelace_line)
+            self.assertIn("| Open Science Journal |", lovelace_line)
 
     def test_ieee_citation_formatting_real_metadata_only(self) -> None:
         full_entry = bb.BibEntry(
@@ -342,14 +346,15 @@ class TestBuildBibCore(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            # 1. Explicit --lang vi renders Vietnamese headers while preserving canonical metadata.
+            # 1. Explicit --lang vi renders Vietnamese headers while auto-populating real abstracts.
             rc_vi = bb.main(["--out-dir", str(out_dir), "--lang", "vi", "--export-ris"])
             self.assertEqual(rc_vi, 0)
             matrix_path = out_dir / "literature_matrix.md"
             vi_text = matrix_path.read_text(encoding="utf-8")
             self.assertIn("# Ma trận Tổng quan Tài liệu (Literature Matrix)", vi_text)
-            self.assertIn("| Chủ đề / Tag | Trích dẫn (IEEE) | Phương pháp / Đóng góp | Hạn chế | Liên quan / Độ mới |", vi_text)
-            self.assertIn("| _Chưa phân tích_ | _Chưa phân tích_ | _Chưa phân tích_ |", vi_text)
+            self.assertIn("| Nguồn & Chỉ số | DOI/URL | Source Scope | Chủ đề / Tag | Tóm tắt / Ghi chú |", vi_text)
+            self.assertNotIn("_Chưa phân tích_", vi_text)
+            self.assertIn("We propose an end-to-end citation_verification pipeline", vi_text)
             # Original English title & BibTeX/RIS remain canonical.
             self.assertIn("Retrieval-Augmented Verification: Stopping 100% of Citation Hallucinations & Drift", vi_text)
             bib_text = (out_dir / "references.bib").read_text(encoding="utf-8")
@@ -359,14 +364,14 @@ class TestBuildBibCore(unittest.TestCase):
             self.assertIn("VL  - 60", ris_text)
 
             # Edit 1 row with Vietnamese notes + upgrade to full-text.
-            matrix_path.write_text(
-                vi_text.replace(
-                    "| _Chưa phân tích_ | _Chưa phân tích_ | _Chưa phân tích_ |",
-                    "| Kiểm chứng trích dẫn RAG | Chưa test đa ngôn ngữ | Baseline cốt lõi |",
-                    1,
-                ).replace("| `abstract-only` |", "| `full-text` |", 1),
-                encoding="utf-8",
-            )
+            vi_lines = vi_text.splitlines()
+            for idx, ln in enumerate(vi_lines):
+                if "`garcia2024retrieval`" in ln:
+                    parts = ln.split("|")
+                    parts[6] = " `full-text` "
+                    parts[8] = " Kiểm chứng trích dẫn RAG — Baseline cốt lõi "
+                    vi_lines[idx] = "|".join(parts)
+            matrix_path.write_text("\n".join(vi_lines) + "\n", encoding="utf-8")
 
             # 2. Re-run with --lang auto preserves existing Vietnamese matrix + notes.
             rc_auto = bb.main(["--out-dir", str(out_dir)])
@@ -375,17 +380,17 @@ class TestBuildBibCore(unittest.TestCase):
             self.assertIn("# Ma trận Tổng quan Tài liệu (Literature Matrix)", auto_text)
             garcia_auto = [ln for ln in auto_text.splitlines() if "`garcia2024retrieval`" in ln][0]
             self.assertIn("| `full-text` |", garcia_auto)
-            self.assertIn("| Kiểm chứng trích dẫn RAG |", garcia_auto)
+            self.assertIn("Kiểm chứng trích dẫn RAG", garcia_auto)
 
-            # 3. Switching to --lang en translates headers/untouched placeholders while keeping custom notes.
+            # 3. Switching to --lang en updates headers while preserving custom notes & auto summaries.
             rc_en = bb.main(["--out-dir", str(out_dir), "--lang", "en"])
             self.assertEqual(rc_en, 0)
             en_text = matrix_path.read_text(encoding="utf-8")
             self.assertIn("# Literature Matrix", en_text)
+            self.assertIn("| Venue & Metrics | DOI/URL | Source Scope | Topic/Tag | Summary / Notes |", en_text)
             garcia_en = [ln for ln in en_text.splitlines() if "`garcia2024retrieval`" in ln][0]
             self.assertIn("| `full-text` |", garcia_en)
-            self.assertIn("| Kiểm chứng trích dẫn RAG |", garcia_en)
-            self.assertIn("| _TBD_ | _TBD_ | _TBD_ |", en_text)
+            self.assertIn("Kiểm chứng trích dẫn RAG", garcia_en)
 
     def test_verify_draft_citations_pass_and_fail(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -513,13 +518,15 @@ class TestBuildBibCore(unittest.TestCase):
             )
             self.assertEqual(bb.main(["--input", str(json_path), "--out-dir", str(out_dir)]), 0)
 
-            upgraded_12 = matrix_path.read_text(encoding="utf-8")
-            self.assertIn("| `full-text` | rag-audit |", upgraded_12)
-            self.assertIn("| Old 11-col method | Old 11-col limit | Old 11-col rel |", upgraded_12)
+            upgraded_8 = matrix_path.read_text(encoding="utf-8")
+            self.assertIn("| `full-text` | rag-audit |", upgraded_8)
+            self.assertIn("Old 11-col method", upgraded_8)
+            self.assertIn("Old 11-col limit", upgraded_8)
+            self.assertIn("Old 11-col rel", upgraded_8)
 
-            # Manually append a second tag in the 13-col matrix and re-run with a different tag.
+            # Manually append a second tag in the compact 8-col matrix and re-run with a different tag.
             matrix_path.write_text(
-                upgraded_12.replace("| `full-text` | rag-audit |", "| `full-text` | rag-audit, manual-tag |"),
+                upgraded_8.replace("| `full-text` | rag-audit |", "| `full-text` | rag-audit, manual-tag |"),
                 encoding="utf-8",
             )
             json_path.write_text(
@@ -541,9 +548,9 @@ class TestBuildBibCore(unittest.TestCase):
                 encoding="utf-8",
             )
             self.assertEqual(bb.main(["--input", str(json_path), "--out-dir", str(out_dir)]), 0)
-            final_12 = matrix_path.read_text(encoding="utf-8")
-            self.assertIn("| `full-text` | rag-audit, manual-tag, survey-2 |", final_12)
-            self.assertIn("| Old 11-col method | Old 11-col limit | Old 11-col rel |", final_12)
+            final_8 = matrix_path.read_text(encoding="utf-8")
+            self.assertIn("| `full-text` | rag-audit, manual-tag, survey-2 |", final_8)
+            self.assertIn("Old 11-col method", final_8)
 
 
 class TestV11BuildBibFeatures(unittest.TestCase):
@@ -597,20 +604,29 @@ class TestV11BuildBibFeatures(unittest.TestCase):
         self.assertIn("A Study of Citations", acm)
         self.assertIn("Journal of Research", acm)
 
-    def test_matrix_has_thirteen_columns_and_selectable_style(self) -> None:
+    def test_matrix_has_eight_compact_columns_with_real_metrics(self) -> None:
         entry = bb.BibEntry(
-            cite_key="smith2024", title="A Paper", authors=["Jane Smith"],
-            year=2024, venue="Journal of Research",
+            cite_key="smith2024",
+            title="A Paper",
+            authors=["Jane Smith"],
+            year=2024,
+            venue="Nature Medicine",
+            abstract="Real empirical abstract explaining the study cleanly.",
+            extra_fields={"rank_quartile": "2yr-IF: 32.0 (h=815)"},
         )
         matrix = bb.render_literature_matrix([entry], style="apa")
         header = next(line for line in matrix.splitlines() if line.startswith("| Cite Key"))
         row = next(line for line in matrix.splitlines() if "`smith2024`" in line)
-        self.assertEqual(header.count("|") - 1, 13)
-        self.assertIn("Rank / Quartile", header)
-        self.assertIn("APA Reference", header)
-        self.assertEqual(row.count("|") - 1, 13)
+        self.assertEqual(header.count("|") - 1, 8)
+        self.assertIn("Venue & Metrics", header)
+        self.assertIn("Summary / Notes", header)
+        self.assertEqual(row.count("|") - 1, 8)
+        self.assertIn("Nature Medicine · 2yr-IF: 32.0 (h=815)", row)
+        self.assertIn("Real empirical abstract explaining the study cleanly.", row)
 
-    def test_acm_style_cli_updates_generated_matrix(self) -> None:
+    def test_acm_style_cli_outputs_acm_reference_and_compact_matrix(self) -> None:
+        import io as _io
+
         with tempfile.TemporaryDirectory() as tmp:
             out_dir = Path(tmp)
             source = out_dir / "results.json"
@@ -621,14 +637,16 @@ class TestV11BuildBibFeatures(unittest.TestCase):
                 "venue": "NeurIPS",
                 "entry_type": "inproceedings",
             }]}), encoding="utf-8")
-            self.assertEqual(
-                bb.main(["--input", str(source), "--out-dir", tmp, "--style", "acm"]), 0
-            )
+            stdout_buf = _io.StringIO()
+            with mock.patch.object(sys, "stdout", stdout_buf):
+                self.assertEqual(
+                    bb.main(["--input", str(source), "--out-dir", tmp, "--style", "acm"]), 0
+                )
+            self.assertIn("A Author. 2024. An ACM Style Paper. NeurIPS.", stdout_buf.getvalue())
             matrix = (out_dir / "literature_matrix.md").read_text(encoding="utf-8")
-            self.assertIn("ACM Reference", matrix)
-            self.assertIn("CORE A*", matrix)
+            self.assertIn("NeurIPS · CORE A*", matrix)
 
-    def test_matrix_static_conference_rank_and_preprint_none(self) -> None:
+    def test_matrix_static_conference_rank_and_preprint_clean_venue(self) -> None:
         conference = bb.BibEntry(cite_key="acl2024", venue="ACL 2024")
         preprint = bb.BibEntry(
             cite_key="arxiv2024", venue="arXiv preprint", arxiv_id="2401.12345",
@@ -636,8 +654,9 @@ class TestV11BuildBibFeatures(unittest.TestCase):
         )
         matrix = bb.render_literature_matrix([conference, preprint])
         rows = [line for line in matrix.splitlines() if line.startswith("| `")]
-        self.assertIn("| CORE A* |", rows[0])
-        self.assertIn("| None |", rows[1])
+        self.assertIn("| ACL 2024 · CORE A* |", rows[0])
+        self.assertIn("| arXiv preprint |", rows[1])
+        self.assertNotIn("CORE A*", rows[1])
 
     def test_invalid_cached_rank_is_not_emitted(self) -> None:
         entry = bb.BibEntry(
@@ -649,7 +668,7 @@ class TestV11BuildBibFeatures(unittest.TestCase):
             line for line in bb.render_literature_matrix([entry]).splitlines()
             if line.startswith("| `acl2024`")
         )
-        self.assertIn("| CORE A* |", row)
+        self.assertIn("| ACL 2024 · CORE A* |", row)
         self.assertNotIn("Q5", row)
 
     def test_pdf_ready_is_a_supported_preserved_scope(self) -> None:
@@ -1000,10 +1019,10 @@ class TestV112NotesAndAbstractStates(unittest.TestCase):
             matrix_text = matrix_path.read_text(encoding="utf-8")
             row = next(ln for ln in matrix_text.splitlines() if "`lovelace2025full`" in ln)
             cells = [c.strip() for c in _re.split(r"(?<!\\)\|", row.strip()[1:-1])]
-            self.assertEqual(len(cells), 13)
-            self.assertEqual(cells[10], r"Graph \| Claim verification<br>Two-stage pipeline")
-            self.assertEqual(cells[11], r"English only \| No PDF tables")
-            self.assertEqual(cells[12], "Core baseline<br>Direct contrast for gap 1")
+            self.assertEqual(len(cells), 8)
+            self.assertIn(r"**Method:** Graph \| Claim verification<br>Two-stage pipeline", cells[7])
+            self.assertIn(r"**Limits:** English only \| No PDF tables", cells[7])
+            self.assertIn("**Relevance:** Core baseline<br>Direct contrast for gap 1", cells[7])
 
             # Durable cache exists and restores notes even if literature_matrix.md is deleted and rebuilt.
             notes_cache = cache_dir / "analysis_notes.json"
@@ -1027,41 +1046,17 @@ class TestV112NotesAndAbstractStates(unittest.TestCase):
             self.assertIn("Updated standalone relevance", updated_text)
             self.assertIn(r"Graph \| Claim verification<br>Two-stage pipeline", updated_text)
 
-    def test_notes_json_warns_unmatched_and_unanalyzed_keys(self) -> None:
+    def test_notes_json_warns_unmatched_and_bare_bib_unanalyzed_keys(self) -> None:
         import io as _io
 
-        long_abstract = (
-            "Detailed empirical evaluation of citation grounding across scientific benchmarks "
-            "including precision, recall, calibration, latency, and human verification agreement "
-            "over thousands of academic passages from open-access scholarly repositories."
-        )
         with tempfile.TemporaryDirectory() as tmp:
             out_dir = Path(tmp) / "paper-research"
             cache_dir = out_dir / ".cache"
             cache_dir.mkdir(parents=True, exist_ok=True)
-            (cache_dir / "search_results.json").write_text(
-                json.dumps(
-                    {
-                        "papers": [
-                            {
-                                "title": "Analyzed Study Alpha",
-                                "authors": ["Alice Smith"],
-                                "year": 2025,
-                                "doi": "10.1000/alpha.2025",
-                                "abstract": long_abstract,
-                                "source": "openalex",
-                            },
-                            {
-                                "title": "Unanalyzed Study Beta",
-                                "authors": ["Bob Lee"],
-                                "year": 2025,
-                                "doi": "10.1000/beta.2025",
-                                "abstract": long_abstract,
-                                "source": "openalex",
-                            },
-                        ]
-                    }
-                ),
+            # Bare references.bib with no abstract in cache -> 2nd entry stays unanalyzed until noted.
+            (out_dir / "references.bib").write_text(
+                "@article{smith2025analyzed,\n  title = {Analyzed Study Alpha},\n  author = {Alice Smith},\n  year = {2025}\n}\n\n"
+                "@article{lee2025unanalyzed,\n  title = {Unanalyzed Study Beta},\n  author = {Bob Lee},\n  year = {2025}\n}\n",
                 encoding="utf-8",
             )
             notes_path = cache_dir / "partial_notes.json"
@@ -1095,7 +1090,7 @@ class TestV112NotesAndAbstractStates(unittest.TestCase):
             rc_err = bb.main(["--out-dir", str(out_dir), "--notes-json", str(cache_dir / "does_not_exist.json")])
             self.assertEqual(rc_err, 2)
 
-    def test_empty_abstract_uses_distinct_placeholder_en_and_vi(self) -> None:
+    def test_empty_abstract_uses_distinct_placeholder_while_open_abstract_auto_populates(self) -> None:
         import io as _io
 
         long_abstract = (
@@ -1141,15 +1136,15 @@ class TestV112NotesAndAbstractStates(unittest.TestCase):
             self.assertEqual(rc_vi, 0)
             out_vi = stdout_buf.getvalue()
             self.assertIn("[INFO] Entries with no open abstract from API (1): diaz2024paywalled", out_vi)
-            self.assertIn("[WARNING] Unanalyzed entries still needing --notes-json (1): park2025open", out_vi)
+            self.assertNotIn("Unanalyzed entries", out_vi)
 
             matrix_path = out_dir / "literature_matrix.md"
             vi_text = matrix_path.read_text(encoding="utf-8")
             diaz_vi = next(ln for ln in vi_text.splitlines() if "`diaz2024paywalled`" in ln)
             park_vi = next(ln for ln in vi_text.splitlines() if "`park2025open`" in ln)
             self.assertIn("_Không có abstract mở từ API (chỉ có tiêu đề/metadata)_", diaz_vi)
-            self.assertNotIn("_Chưa phân tích_", diaz_vi)
-            self.assertIn("_Chưa phân tích_", park_vi)
+            self.assertNotIn("_Chưa phân tích_", vi_text)
+            self.assertIn("Comprehensive benchmark for scientific literature synthesis", park_vi)
 
             # Switching to English translates untouched missing-abstract placeholder cleanly.
             rc_en = bb.main(["--out-dir", str(out_dir), "--lang", "en"])
@@ -1243,8 +1238,55 @@ class TestV112NotesAndAbstractStates(unittest.TestCase):
             self.assertEqual(rc_ft, 0)
             ft_row = next(ln for ln in matrix_path.read_text(encoding="utf-8").splitlines() if "`chen2024short`" in ln)
             self.assertIn("| `full-text` |", ft_row)
-            self.assertIn("| Verified full-text neural checker |", ft_row)
+            self.assertIn("**Method:** Verified full-text neural checker", ft_row)
             self.assertNotIn("[Inferred: Title + Snippet]", ft_row)
+
+    def test_no_matrix_keeps_papers_state_for_verify_draft_and_standalone_export_matrix(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "paper-research"
+            cache_dir = out_dir / ".cache"
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            (cache_dir / "search_results.json").write_text(
+                json.dumps(
+                    {
+                        "papers": [
+                            {
+                                "title": "State Persisted Paper",
+                                "authors": ["Grace Hopper"],
+                                "year": 2025,
+                                "venue": "Nature",
+                                "rank_quartile": "2yr-IF: 21.6 (h=1985)",
+                                "doi": "10.1038/s41586-025-00001-0",
+                                "abstract": "Concise real abstract for matrix auto-fill.",
+                                "source": "openalex",
+                                "source_scope": "abstract-only",
+                                "tag": "systems",
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            # --no-matrix skips literature_matrix.md while saving durable .cache/papers_state.json.
+            rc = bb.main(["--out-dir", str(out_dir), "--no-matrix"])
+            self.assertEqual(rc, 0)
+            self.assertFalse((out_dir / "literature_matrix.md").exists())
+            self.assertTrue((cache_dir / "papers_state.json").exists())
+
+            # --verify-draft still catches abstract-only citations via papers_state.json!
+            draft = out_dir / "draft.tex"
+            draft.write_text(r"See \cite{hopper2025state}.", encoding="utf-8")
+            audit = bb.audit_draft_citations(draft, out_dir / "references.bib", matrix_path=out_dir / "literature_matrix.md")
+            self.assertEqual(audit["abstract_only_cited"], ["hopper2025state"])
+
+            # Standalone --export-matrix regenerates the 8-col matrix from references.bib + .cache/!
+            (cache_dir / "search_results.json").unlink()
+            rc_exp = bb.main(["--out-dir", str(out_dir), "--export-matrix"])
+            self.assertEqual(rc_exp, 0)
+            self.assertTrue((out_dir / "literature_matrix.md").exists())
+            mat = (out_dir / "literature_matrix.md").read_text(encoding="utf-8")
+            self.assertIn("Nature · 2yr-IF: 21.6 (h=1985)", mat)
 
 
 if __name__ == "__main__":
