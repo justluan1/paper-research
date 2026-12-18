@@ -105,7 +105,7 @@
    - Re-running `build_bib.py` across iterative search rounds preserves existing BibTeX entries and their previously assigned `cite_key`s (avoiding broken `\cite{...}` references in in-progress drafts).
    - Updating `literature_matrix.md` preserves existing user/agent analytical annotations (`Method/Contribution`, `Limitations`, `Relevance/Novelty Notes`) while adding new papers cleanly.
 6. **Zero-Dependency Portability (Python Standard Library Only):**
-   - Avoids `pip`/venv friction, C-extension build failures on newer Python versions (e.g., Python 3.13–3.15), and broken transitive dependencies. Works out-of-the-box on Windows, macOS, and Linux with Python 3.9+.
+   - Avoids `pip`/venv friction, C-extension build failures on newer Python versions (e.g., Python 3.13–3.15), and broken transitive dependencies. Works out-of-the-box on Windows, macOS, and Linux with Python 3.10+.
 
 ---
 

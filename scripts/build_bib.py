@@ -37,6 +37,7 @@ from _common import (  # noqa: E402
     normalize_title,
     normalize_whitespace,
     to_ascii_slug,
+    write_text as _write_text,
 )
 from _venue_rank import VALID_RANKS, rank_venue  # noqa: E402
 
@@ -1085,7 +1086,7 @@ def prune_bib(draft_path: Path, bib_path: Path, output_path: Path) -> list[BibEn
         if entry.cite_key in cited
     ]
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(render_bibtex(entries), encoding="utf-8", newline="\n")
+    _write_text(output_path, render_bibtex(entries))
     return entries
 
 
@@ -1389,7 +1390,7 @@ def main(argv: list[str] | None = None) -> int:
     if not input_files:
         if args.export_ris and existing_entries:
             out_dir.mkdir(parents=True, exist_ok=True)
-            ris_path.write_text(render_ris(existing_entries), encoding="utf-8", newline="\n")
+            _write_text(ris_path, render_ris(existing_entries))
             print(f"Exported {len(existing_entries)} RIS record(s) -> {ris_path}")
             return 0
         print(
@@ -1423,13 +1424,12 @@ def main(argv: list[str] | None = None) -> int:
     existing_notes = parse_existing_matrix_notes(matrix_path)
     effective_lang = resolve_language(args.lang, matrix_path, query_hints)
 
-    bib_path.write_text(render_bibtex(merged_entries), encoding="utf-8", newline="\n")
-    matrix_path.write_text(
+    _write_text(bib_path, render_bibtex(merged_entries))
+    _write_text(
+        matrix_path,
         render_literature_matrix(
             merged_entries, existing_notes=existing_notes, lang=effective_lang, style=args.style
         ),
-        encoding="utf-8",
-        newline="\n",
     )
 
     print(f"Processed {len(incoming_entries)} input record(s) from {len(input_files)} file(s).")
@@ -1445,7 +1445,7 @@ def main(argv: list[str] | None = None) -> int:
         print(format_reference(entry, args.style))
 
     if args.export_ris:
-        ris_path.write_text(render_ris(merged_entries), encoding="utf-8", newline="\n")
+        _write_text(ris_path, render_ris(merged_entries))
         print(f"Exported RIS: {ris_path}")
 
     pdf_ready = [e.cite_key for e in merged_entries if e.local_pdf and e.source_scope != "full-text"]

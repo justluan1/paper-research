@@ -23,7 +23,7 @@ body:
     attributes:
       label: Compatibility
       options:
-        - label: I understand runtime changes must use Python 3.9+ standard library only.
+        - label: I understand runtime changes must use Python 3.10+ standard library only.
           required: true
         - label: Rankings must remain `None` unless supported by verified data.
           required: true
