@@ -51,12 +51,12 @@ paper-research/
 ## 4-Phase Workflow (run from active workspace root; quote paths with spaces)
 
 ### Phase 1 — Multi-Source Discovery & Snowballing
-Decompose the idea into 2–4 English queries and run `search_papers.py` (always pass a concise `--tag "<topic-tag>"` so `Topic/Tag` is populated; use `--append` from run 2 onward; same-day cache in `.cache/`, `--no-cache` refreshes; stdout prints 1 line/paper):
+Decompose the idea into 2–4 English queries and run `search_papers.py` with `--fetch-fulltext` enabled by default (always pass a concise `--tag "<topic-tag>"`; use `--append` from run 2 onward; same-day cache in `.cache/`, `--no-cache` refreshes; stdout prints 1 line/paper):
 ```bash
-python "<SKILL_DIR>/scripts/search_papers.py" --query "<query>" --source all --limit 10 --year-from 2021 --min-citations 5 --tag "<topic-tag>" --out-dir paper-research
-python "<SKILL_DIR>/scripts/search_papers.py" --snowball "<doi_or_openalex_id>" --limit 10 --tag "<topic-tag>" --append --out-dir paper-research
+python "<SKILL_DIR>/scripts/search_papers.py" --query "<query>" --source all --limit 10 --year-from 2021 --min-citations 5 --tag "<topic-tag>" --fetch-fulltext --out-dir paper-research
+python "<SKILL_DIR>/scripts/search_papers.py" --snowball "<doi_or_openalex_id>" --limit 10 --tag "<topic-tag>" --fetch-fulltext --append --out-dir paper-research
 ```
-Optional: `--source openreview` / `--source epmc` (or comma-separated with core sources), `--exclude-retracted`, `--fetch-fulltext`, `--fetch-pdf`, `--cache-ttl <days>`, `--clear-cache`, and `--doctor`. `--snowball` accepts DOI, OpenAlex ID, or arXiv ID. PDF downloads become `pdf-ready`; inspect them before treating them as read. All code uses Python stdlib only.
+Optional: `--source openreview` / `--source epmc` (or comma-separated with core sources), `--exclude-retracted`, `--fetch-pdf`, `--cache-ttl <days>`, `--clear-cache`, and `--doctor`. `--snowball` accepts DOI, OpenAlex ID, or arXiv ID. PDF downloads become `pdf-ready`; inspect them before treating them as read. All code uses Python stdlib only.
 
 ### Phase 2 — Dedupe, BibTeX & Completed Matrix (Required Before Replying)
 ```bash
@@ -68,7 +68,7 @@ python "<SKILL_DIR>/scripts/build_bib.py" --out-dir paper-research --notes-json 
 
 ### Phase 3 — Two Modes: Quick Search vs. Novelty / Deep Survey
 - **Quick Search** (user only asks to find/list papers): stop after Phase 2 once `literature_matrix.md` is completely populated (skip creating `novelty_report.md`).
-- **Novelty Check / Deep Survey** (user asks to evaluate an idea, find gaps, or review prior art): load Section 1 of [paper_outline.md](./references/paper_outline.md) and fill **every core section (1–6)** of `paper-research/novelty_report.md` in place; if verified data is unavailable for a cell/section, state the explicit reason (e.g., `[NEEDS FULL-TEXT CHECK]`) rather than leaving it blank.
+- **Novelty Check / Deep Survey** (user asks to evaluate an idea, find gaps, or review prior art): load Section 1 of [paper_outline.md](./references/paper_outline.md), read extracted `paper-research/fulltext/<cite_key>.md` (Experiments/Results) for top closest papers, and fill **every core section (1–6)** of `paper-research/novelty_report.md` in place using the 3-tier extraction rule (full-text verified metrics → explicit abstract testbed/findings `(abstract)` or `N/A (Survey/Theory)` → `[NEEDS FULL-TEXT CHECK]` only when truly absent).
 
 ### Phase 4 — Evidence-Locked Drafting (Only on Explicit Request)
 Only when the user explicitly requests drafting: load Sections 2–3 of [paper_outline.md](./references/paper_outline.md), write into `paper-research/drafts/<file>`, respect `abstract-only` limits, and verify until exit code `0`:
