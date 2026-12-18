@@ -16,7 +16,7 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
 [![Dependencies: stdlib only](https://img.shields.io/badge/dependencies-stdlib%20only-brightgreen.svg)](#why-paper-research)
 [![Agent Skills Standard](https://img.shields.io/badge/Agent%20Skills-SKILL.md-8A2BE2.svg)](#multi-ide-installation)
-[![Tests: 27 Offline Passing](https://img.shields.io/badge/tests-27%20offline%20passing-success.svg)](#testing--verification)
+[![Tests: 56 Offline Passing](https://img.shields.io/badge/tests-56%20offline%20passing-success.svg)](#testing--verification)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](./LICENSE)
 
 [Quickstart](#just-talk-naturally) · [Multi-IDE Install](#multi-ide-installation) · [Comparison](#why-paper-research) · [Benchmarks](#benchmarks) · [Architecture](#architecture) · [CLI Reference](#advanced-cli-reference)
@@ -65,7 +65,7 @@ Everything stays organized inside a single `paper-research/` folder in your acti
 ```text
 <your-project>/
 └── paper-research/
-    ├── literature_matrix.md   # 12-col matrix (metadata, Source Scope, Topic/Tag, IEEE ref, notes)
+    ├── literature_matrix.md   # 13-col matrix with Rank / Quartile
     ├── references.bib         # Deduplicated, LaTeX-escaped BibTeX (canonical English)
     ├── papers.ris             # Optional Zotero / Mendeley RIS export
     ├── novelty_report.md      # Single in-place novelty & research gap report (no sprawl)
@@ -93,7 +93,7 @@ Most open-source academic research tools either break on heavy Python/Node depen
 | **Preprint -> published auto-upgrade + idempotent `.bib`** | **Yes** | No | No | No | No |
 | **Mechanical draft citation audit + `abstract-only` warning** | **Yes** | Built-in RAG | No | Partial | No |
 | **Auto `vi` / `en` adaptation (canonical `.bib`/`.ris`)** | **Yes** | Prompt only | No | No | Prompt only |
-| **100% offline deterministic unit test suite** | **Yes (27 tests)** | Partial | Partial | Varies | N/A |
+| **100% offline deterministic unit test suite** | **Yes (56 tests)** | Partial | Partial | Varies | N/A |
 
 ---
 
@@ -103,11 +103,11 @@ Measured locally on **Windows 11 · Python 3.15.2 · 100% stdlib** (live query: 
 
 | Metric | Measured Result | Why It Matters |
 | :--- | :---: | :--- |
-| **`SKILL.md` context footprint** | **72 lines · ~1,738 tokens** | Progressive disclosure keeps agent startup cheap; `references/` load only on demand. |
+| **`SKILL.md` context footprint** | **73 lines** | Progressive disclosure keeps agent startup cheap; `references/` load only on demand. |
 | **Stdout vs. JSON token reduction** | **622 tok vs. 7,383 tok (-91.6%)** | Prints 1 line/paper to stdout while preserving 100% full abstracts in `.cache/` for scripts. |
 | **Cold 3-source live search** (arXiv + OpenAlex + Crossref) | **4.69 s** | Resilient retry/backoff + per-source fault isolation with zero paid keys. |
 | **Warm same-day cache hit** | **0.198 s (23.7× faster)** | Eliminates redundant API calls and rate-limit errors during iterative exploration. |
-| **Dedupe + BibTeX + 12-col Matrix + IEEE + RIS** | **0.186 s** | Instant non-destructive incremental merges preserving manual notes & `cite_key`s. |
+| **Dedupe + BibTeX + 13-col Matrix + IEEE + RIS** | **0.186 s** | Incremental merges preserve manual notes, `cite_key`s, and verified venue rank data. |
 | **arXiv HTML5 full-text extraction (`--fetch-fulltext`)** | **26–49 KB clean MD/paper** | Real sections & LaTeX `<math alttext>` extracted with Python's `html.parser` — no `pypdf`. |
 | **Offline unit test suite (`unittest`)** | **27/27 pass · 0.15–0.58 s** | Deterministic XML/JSON fixtures; runs identically in CI on Linux, Windows & macOS. |
 
@@ -129,6 +129,12 @@ Measured locally on **Windows 11 · Python 3.15.2 · 100% stdlib** (live query: 
   ```bash
   curl -sSL https://raw.githubusercontent.com/justluan1/paper-research/main/install.sh | bash
   ```
+- Select one or multiple IDE destinations with `--ide antigravity|claude|codex|cursor|gemini|all`; add `--uninstall` to remove those skill installs:
+  ```bash
+  bash install.sh --ide all
+  bash install.sh --ide all --uninstall
+  ```
+- PowerShell: run `.\install.ps1 --ide all` (or add `--uninstall`).
 
 #### Option 2 — Git Clone
 
@@ -239,7 +245,7 @@ Everything runs keyless out of the box. For heavy survey runs, you may optionall
 
 ```mermaid
 flowchart LR
-    U["Natural Prompt (/paper-research)"] --> A["Agent Reasoning (SKILL.md · 72 lines)"]
+    U["Natural Prompt (/paper-research)"] --> A["Agent Reasoning (SKILL.md · 73 lines)"]
     A -->|"1. Silent query & filter inference"| S["scripts/search_papers.py"]
     S -->|"Atom XML"| ARX["arXiv API"]
     S -->|"REST JSON + snowball"| OAX["OpenAlex API"]
@@ -251,7 +257,7 @@ flowchart LR
     RAW --> B["scripts/build_bib.py"]
     B -->|"Dedupe + Preprint->Published + Escape"| BIB["paper-research/references.bib"]
     B -->|"--export-ris"| RIS["paper-research/papers.ris"]
-    B -->|"12-col + Source Scope + IEEE + Notes"| MAT["paper-research/literature_matrix.md"]
+    B -->|"13-col + Rank/Quartile + Source Scope + References"| MAT["paper-research/literature_matrix.md"]
     BIB & MAT --> A
     A -->|"2. In-place Novelty Report"| NOV["paper-research/novelty_report.md"]
     A -->|"3. On-demand Drafting"| DRF["paper-research/drafts/*.tex / *.md"]
@@ -262,10 +268,11 @@ flowchart LR
 
 1. **Policy & Provenance Layer (`SKILL.md` + `references/paper_outline.md`):**
    - Closed-world citation rule: every `\cite{...}` or `[@key]` must exist in `paper-research/references.bib`.
-   - Strict `Source Scope` discipline: papers default to `abstract-only` (only upgraded to `full-text` after reading `fulltext/<key>.md` or `pdfs/<key>.pdf`). For `abstract-only` works, the agent may only discuss topic, scope, and high-level approach — never extrapolating experimental metrics.
-   - Real-metadata-only IEEE references: missing `vol.`, `no.`, `pp.`, or `Month` fields are cleanly omitted, never guessed.
+   - Strict `Source Scope`: `abstract-only` by default, `pdf-ready` after PDF download, and `full-text` after arXiv HTML5 extraction or confirmed reading.
+   - Venue ranks use the embedded CORE 2023 list and explicit OpenAlex percentiles only; unavailable/unverified values and arXiv preprints are `None`.
+   - Citation formatting supports IEEE (default), APA, and ACM; missing metadata is omitted, never guessed.
 2. **Mechanical Verification Layer (`scripts/build_bib.py`):**
-   - `--verify-draft` audits every LaTeX/Pandoc citation key against `references.bib` (exits `1` on any fabricated/missing key), warns on cited `abstract-only` papers, and lists unused bibliography entries.
+   - `--verify-draft` audits LaTeX/Pandoc citations and warns on unread scopes; `--prune-bib <draft>` writes only cited records to `references_submission.bib`.
    - `--check-links` probes DOI/URL reachability via HTTP `HEAD` (with 1-byte `GET` fallback on `HTTP 405`).
 
 ---
@@ -288,9 +295,9 @@ python "scripts/search_papers.py" `
   --tag "rag-audit" `
   --fetch-fulltext
 
-# 2. Backward + forward citation snowballing from a seed DOI or OpenAlex ID (W...)
+# 2. Backward + forward citation snowballing from a DOI, OpenAlex ID (W...), or arXiv ID
 python "scripts/search_papers.py" `
-  --snowball "10.18653/v1/2024.sdp-1.25" `
+  --snowball "arXiv:2401.12345" `
   --limit 8 `
   --tag "rag-snowball" `
   --append
@@ -298,16 +305,21 @@ python "scripts/search_papers.py" `
 # 3. Optional Open Access PDF fallback & bypassing same-day cache
 python "scripts/search_papers.py" `
   --query "citation hallucination detection" `
-  --fetch-pdf --no-cache --append
+  --fetch-pdf --cache-ttl 7 --append
 
-# 4. Dedupe, upgrade preprints -> published, update matrix (--lang en|vi|auto) & export Zotero RIS
-python "scripts/build_bib.py" --lang en --export-ris
+# 4. Diagnose API connectivity or clear local query caches
+python "scripts/search_papers.py" --doctor
+python "scripts/search_papers.py" --clear-cache
 
-# 5. Check DOI/URL link reachability across paper-research/references.bib
+# 5. Dedupe, update matrix style (--style ieee|apa|acm) & export Zotero RIS
+python "scripts/build_bib.py" --lang en --style apa --export-ris
+
+# 6. Check DOI/URL link reachability across paper-research/references.bib
 python "scripts/build_bib.py" --check-links
 
-# 6. Audit a LaTeX or Markdown draft (missing keys + abstract-only warnings + unused entries)
+# 7. Audit a LaTeX or Markdown draft, or prune the submission bibliography
 python "scripts/build_bib.py" --verify-draft "paper-research/drafts/related_work.tex"
+python "scripts/build_bib.py" --prune-bib "paper-research/drafts/related_work.tex"
 ```
 
 </details>
@@ -316,7 +328,7 @@ python "scripts/build_bib.py" --verify-draft "paper-research/drafts/related_work
 
 ## Testing & Verification
 
-All 27 unit tests run **100% offline** using realistic XML/JSON fixtures and are verified via GitHub Actions across **Ubuntu, Windows, and macOS** on Python **3.10, 3.12, and 3.13** ([.github/workflows/test.yml](./.github/workflows/test.yml)):
+All 56 unit tests run **100% offline** using realistic XML/JSON fixtures and are verified via GitHub Actions across **Ubuntu, Windows, and macOS** on Python **3.9, 3.10, 3.12, and 3.13** ([.github/workflows/test.yml](./.github/workflows/test.yml)):
 
 ```bash
 python -m unittest discover -s tests -v
@@ -329,22 +341,26 @@ paper-research/
 ├── SKILL.md                          # Lean 72-line Agent Skill manifest (Antigravity / Claude / Codex / Cursor)
 ├── README.md                         # English documentation (default)
 ├── README.vi.md                      # Vietnamese documentation (Tiếng Việt)
+├── CHANGELOG.md                      # Version history
+├── CONTRIBUTING.md                   # Zero-dependency and offline-test requirements
 ├── install.ps1                       # One-line Windows PowerShell installer
 ├── install.sh                        # One-line macOS / Linux installer
 ├── LICENSE                           # MIT License
 ├── assets/                           # Adaptive Dark/Light halftone SVG banners
 ├── .github/workflows/test.yml        # Cross-platform CI matrix (Linux / Windows / macOS)
+├── .github/ISSUE_TEMPLATE/            # Bug report and feature request forms
 ├── scripts/
 │   ├── _common.py                    # Shared normalization, User-Agent & canonical cite_key engine
-│   ├── search_papers.py              # arXiv / OpenAlex / Crossref + snowball + cache + HTML5 fulltext + PDF
-│   └── build_bib.py                  # Dedupe, preprint upgrade, BibTeX/RIS/IEEE, matrix, link & draft audit
+│   ├── search_papers.py              # Retrieval, BM25, snowball, cache controls, diagnostics, PDFs/fulltext
+│   ├── _venue_rank.py                # Conservative OpenAlex quartile and CORE ranking lookup
+│   └── build_bib.py                  # BibTeX/RIS, 13-column matrix, styles, prune and draft audit
 ├── references/
 │   ├── benchmark_insights.md         # Architectural distillation from 55+ open-source research repos
 │   └── paper_outline.md              # Novelty report template, academic outline & pre-submission checklist
 └── tests/
     ├── fixtures/                     # Offline arXiv XML, OpenAlex JSON & Crossref JSON samples
     ├── test_search_papers.py         # Parser, filter, snowball, cache, HTML5 fulltext, PDF & CLI tests
-    └── test_build_bib.py             # Dedupe, upgrade, BibTeX, RIS, IEEE, lang, link & draft audit tests
+    └── test_build_bib.py             # Dedupe, styles, pruning, links, matrix and draft audit tests
 ```
 
 ---

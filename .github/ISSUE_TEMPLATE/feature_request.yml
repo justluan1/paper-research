@@ -1,0 +1,29 @@
+name: Feature request
+description: Suggest a focused improvement to paper-research.
+title: "[Feature]: "
+labels:
+  - enhancement
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem should this solve?
+      description: Describe the research workflow or limitation.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Explain the desired outcome and any alternatives considered.
+    validations:
+      required: true
+  - type: checkboxes
+    id: constraints
+    attributes:
+      label: Compatibility
+      options:
+        - label: I understand runtime changes must use Python 3.9+ standard library only.
+          required: true
+        - label: Rankings must remain `None` unless supported by verified data.
+          required: true
