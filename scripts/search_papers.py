@@ -42,6 +42,7 @@ from _common import (  # noqa: E402
     normalize_doi,
     normalize_whitespace,
     to_ascii_slug as _to_ascii_slug,
+    write_text as _write_text,
 )
 from _venue_rank import VALID_RANKS, conference_ranking, rank_venue  # noqa: E402
 
@@ -737,10 +738,9 @@ def write_daily_cache(
         "cache_date": now.date().isoformat(),
         "result": result,
     }
-    cache_path.write_text(
+    _write_text(
+        cache_path,
         json.dumps(wrapper, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-        newline="\n",
     )
 
 
@@ -923,7 +923,7 @@ def fetch_arxiv_fulltext_markdown(
             if not md_text:
                 skipped += 1
                 continue
-            dest.write_text(md_text, encoding="utf-8", newline="\n")
+            _write_text(dest, md_text)
             paper["local_fulltext"] = rel_path
             paper["suggested_source_scope"] = "full-text"
             paper["source_scope"] = "full-text"
@@ -1465,17 +1465,15 @@ def save_results(
             "runs": prev_runs,
             "papers": merged_papers,
         }
-        target.write_text(
+        _write_text(
+            target,
             json.dumps(combined, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-            newline="\n",
         )
         return target
 
-    target.write_text(
+    _write_text(
+        target,
         json.dumps(result, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-        newline="\n",
     )
     return target
 
@@ -1515,7 +1513,7 @@ def append_research_log(
             "| Timestamp (UTC) | Query | Year From | Tag | Results by Source | Papers Kept |\n"
             "| :--- | :--- | :--- | :--- | :--- | :--- |\n"
         )
-        log_path.write_text(header + row, encoding="utf-8", newline="\n")
+        _write_text(log_path, header + row)
     else:
         with log_path.open("a", encoding="utf-8", newline="\n") as fh:
             fh.write(row)
@@ -1703,8 +1701,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
 def run_doctor(workspace: Path, timeout: int = 5) -> list[tuple[str, bool, str]]:
     """Run lightweight environment and live endpoint diagnostics."""
     checks: list[tuple[str, bool, str]] = []
-    py_ok = sys.version_info >= (3, 9)
-    checks.append(("Python >= 3.9", py_ok, sys.version.split()[0]))
+    py_ok = sys.version_info >= (3, 10)
+    checks.append(("Python >= 3.10", py_ok, sys.version.split()[0]))
     checks.append(("PAPER_RESEARCH_EMAIL", True, "set" if os.environ.get("PAPER_RESEARCH_EMAIL") else "optional; not set"))
     checks.append(("OPENALEX_API_KEY", True, "set" if os.environ.get("OPENALEX_API_KEY") else "optional; not set"))
     try:

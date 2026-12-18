@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 import re
 import unicodedata
 
@@ -21,6 +22,12 @@ TITLE_STOPWORDS = {
     "from", "as", "at", "is", "are", "be", "this", "that", "via", "using",
     "toward", "towards", "into", "over", "under", "about", "new", "novel",
 }
+
+
+def write_text(path: Path, text: str, encoding: str = "utf-8", newline: str = "\n") -> None:
+    """Write text with explicit newline handling on Python 3.10+."""
+    with path.open("w", encoding=encoding, newline=newline) as stream:
+        stream.write(text)
 
 
 def normalize_whitespace(text: str | None) -> str:
