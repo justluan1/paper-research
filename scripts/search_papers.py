@@ -2,7 +2,7 @@
 """Multi-source academic paper search CLI (arXiv, OpenAlex, Crossref).
 
 Uses only the Python 3 standard library. No paid API keys required.
-Outputs token-budgeted JSON into <out-dir>/.cache/, supports same-day caching,
+Outputs token-budgeted JSON into <out-dir>/.cache/, supports configurable TTL caching,
 year/citation filtering, and optional Open Access PDF downloads into <out-dir>/pdfs/.
 """
 
@@ -15,6 +15,7 @@ import hashlib
 import html
 from html.parser import HTMLParser
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -42,6 +43,7 @@ from _common import (  # noqa: E402
     normalize_whitespace,
     to_ascii_slug as _to_ascii_slug,
 )
+from _venue_rank import VALID_RANKS, conference_ranking, rank_venue  # noqa: E402
 
 VALID_SOURCES = ("arxiv", "openalex", "crossref")
 RETRYABLE_HTTP_CODES = {429, 500, 502, 503, 504}
@@ -87,6 +89,8 @@ class PaperRecord:
     source_scope: str = "abstract-only"
     suggested_source_scope: str = ""
     tag: str = ""
+    issn: str = ""
+    rank_quartile: str = "None"
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -345,6 +349,9 @@ def parse_openalex_json(payload: dict[str, Any], abstract_chars: int = 0) -> lis
         best_oa_loc = item.get("best_oa_location") or {}
         source_obj = primary_loc.get("source") or {}
         venue = normalize_whitespace(source_obj.get("display_name"))
+        raw_issns = source_obj.get("issn") or []
+        issn_value = raw_issns[0] if isinstance(raw_issns, list) and raw_issns else raw_issns
+        issn = normalize_whitespace(str(issn_value or ""))
 
         doi = normalize_doi(item.get("doi"))
 
@@ -397,6 +404,7 @@ def parse_openalex_json(payload: dict[str, Any], abstract_chars: int = 0) -> lis
                 pages=pages,
                 month=month,
                 pdf_url=pdf_url,
+                issn=issn,
             )
         )
     return records
@@ -479,6 +487,8 @@ def parse_crossref_json(payload: dict[str, Any], abstract_chars: int = 0) -> lis
         cited = item.get("is-referenced-by-count")
         citation_count = int(cited) if isinstance(cited, int) else None
         entry_type = _map_crossref_entry_type(item.get("type"))
+        raw_issns = item.get("ISSN") or []
+        issn = normalize_whitespace(str(raw_issns[0] if isinstance(raw_issns, list) and raw_issns else ""))
 
         records.append(
             PaperRecord(
@@ -498,6 +508,7 @@ def parse_crossref_json(payload: dict[str, Any], abstract_chars: int = 0) -> lis
                 pages=pages,
                 month=month,
                 pdf_url=pdf_url,
+                issn=issn,
             )
         )
     return records
@@ -669,8 +680,12 @@ def compute_cache_path(
     return cache_dir / f"query_{digest}.json"
 
 
-def load_daily_cache(cache_path: Path, today_iso: str | None = None) -> dict[str, Any] | None:
-    """Load cached search result if it exists and matches today's UTC date."""
+def load_daily_cache(
+    cache_path: Path,
+    today_iso: str | None = None,
+    cache_ttl_days: float = 1,
+) -> dict[str, Any] | None:
+    """Load a cached search result while its age is within the configured TTL."""
     if not cache_path.exists():
         return None
     today = today_iso or datetime.now(timezone.utc).date().isoformat()
@@ -680,7 +695,21 @@ def load_daily_cache(cache_path: Path, today_iso: str | None = None) -> dict[str
         return None
     if not isinstance(cached, dict):
         return None
-    if cached.get("cache_date") != today:
+    if cache_ttl_days <= 0:
+        return None
+    try:
+        now = (
+            datetime.fromisoformat(f"{today}T00:00:00+00:00")
+            if today_iso
+            else datetime.now(timezone.utc)
+        )
+        cached_at = datetime.fromisoformat(str(cached.get("cached_at", "")))
+        if cached_at.tzinfo is None:
+            cached_at = cached_at.replace(tzinfo=timezone.utc)
+        age_days = max((now - cached_at.astimezone(timezone.utc)).total_seconds(), 0) / 86400
+    except (TypeError, ValueError):
+        return None
+    if age_days >= cache_ttl_days:
         return None
     result = cached.get("result")
     if not isinstance(result, dict) or not isinstance(result.get("papers"), list):
@@ -877,6 +906,7 @@ def fetch_arxiv_fulltext_markdown(
         if dest.exists() and dest.stat().st_size >= 150:
             paper["local_fulltext"] = rel_path
             paper["suggested_source_scope"] = "full-text"
+            paper["source_scope"] = "full-text"
             downloaded += 1
             files.append(str(dest))
             continue
@@ -896,6 +926,7 @@ def fetch_arxiv_fulltext_markdown(
             dest.write_text(md_text, encoding="utf-8", newline="\n")
             paper["local_fulltext"] = rel_path
             paper["suggested_source_scope"] = "full-text"
+            paper["source_scope"] = "full-text"
             downloaded += 1
             files.append(str(dest))
         except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError):
@@ -918,8 +949,7 @@ def download_open_access_pdfs(
     """Download available Open Access PDFs into <out-dir>/pdfs/<cite_key>.pdf.
 
     Validates the %PDF magic header so HTML paywall/login pages are rejected cleanly.
-    Marks downloaded entries with suggested_source_scope='full-text' (while keeping
-    source_scope='abstract-only' until the PDF is actually read).
+    Marks downloaded entries as pdf-ready; promote to full-text only after inspection.
     """
     fetch = fetcher or fetch_url
     pdf_dir = out_dir / PDFS_SUBDIR
@@ -945,6 +975,8 @@ def download_open_access_pdfs(
 
         if dest.exists() and dest.stat().st_size >= 4 and dest.read_bytes()[:4] == b"%PDF":
             paper["local_pdf"] = rel_path
+            if paper.get("source_scope") != "full-text":
+                paper["source_scope"] = "pdf-ready"
             paper["suggested_source_scope"] = "full-text"
             downloaded += 1
             downloaded_files.append(str(dest))
@@ -957,6 +989,8 @@ def download_open_access_pdfs(
                 continue
             dest.write_bytes(raw)
             paper["local_pdf"] = rel_path
+            if paper.get("source_scope") != "full-text":
+                paper["source_scope"] = "pdf-ready"
             paper["suggested_source_scope"] = "full-text"
             downloaded += 1
             downloaded_files.append(str(dest))
@@ -980,16 +1014,19 @@ OPENALEX_FULL_SELECT = (
 
 
 def normalize_snowball_target(raw: str) -> tuple[str, str]:
-    """Normalize a --snowball seed target into ('openalex', 'W...') or ('doi', '10.x/...')."""
+    """Normalize a seed to an OpenAlex ID, DOI, or arXiv identifier."""
     value = raw.strip()
     oa_match = OPENALEX_WORK_ID_RE.match(value)
     if oa_match:
         return ("openalex", oa_match.group(1).upper())
+    arxiv_id = normalize_arxiv_id(value)
+    if re.fullmatch(r"(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?/\d{7})", arxiv_id, re.IGNORECASE):
+        return ("arxiv", arxiv_id)
     doi = normalize_doi(value)
     if doi.startswith("10.") and "/" in doi:
         return ("doi", doi)
     raise ValueError(
-        "Invalid --snowball target. Provide a DOI (e.g. 10.xxxx/...) or OpenAlex ID (e.g. W2741809807)."
+        "Invalid --snowball target. Provide a DOI, OpenAlex ID, or arXiv ID (e.g. 2401.12345)."
     )
 
 
@@ -1023,6 +1060,7 @@ def run_snowball(
     cache_dir: Path | None = None,
     use_cache: bool = True,
     today_iso: str | None = None,
+    cache_ttl_days: int = 1,
 ) -> dict[str, Any]:
     """Expand backward references and forward citations from a seed DOI/OpenAlex ID."""
     seed_kind, seed_id = normalize_snowball_target(seed)
@@ -1042,7 +1080,9 @@ def run_snowball(
             snowball=seed_id,
         )
         if use_cache:
-            cached_result = load_daily_cache(cache_path, today_iso=today_iso)
+            cached_result = load_daily_cache(
+                cache_path, today_iso=today_iso, cache_ttl_days=cache_ttl_days
+            )
             if cached_result is not None:
                 return cached_result
 
@@ -1052,6 +1092,8 @@ def run_snowball(
 
     if seed_kind == "openalex":
         seed_path = f"{OPENALEX_API_URL}/{seed_id}"
+    elif seed_kind == "arxiv":
+        seed_path = f"{OPENALEX_API_URL}/https://arxiv.org/abs/{urllib.parse.quote(seed_id, safe='.')}"
     else:
         quoted_doi = urllib.parse.quote(seed_id, safe="/")
         seed_path = f"{OPENALEX_API_URL}/https://doi.org/{quoted_doi}"
@@ -1215,6 +1257,12 @@ def run_snowball(
     combined_papers: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
     for rec in backward_records + forward_records:
+        rec.rank_quartile = rank_venue(
+            rec.venue,
+            rec.issn,
+            cache_dir=cache_dir,
+            cache_ttl_days=cache_ttl_days,
+        )
         dedupe_key = rec.doi or rec.url or rec.title.lower()
         if dedupe_key and dedupe_key in seen_ids:
             continue
@@ -1271,6 +1319,7 @@ def run_search(
     cache_dir: Path | None = None,
     use_cache: bool = True,
     today_iso: str | None = None,
+    cache_ttl_days: int = 1,
 ) -> dict[str, Any]:
     """Execute search across selected sources with same-day caching and error isolation."""
     clean_tag = normalize_whitespace(tag)
@@ -1287,7 +1336,9 @@ def run_search(
             tag=clean_tag,
         )
         if use_cache:
-            cached_result = load_daily_cache(cache_path, today_iso=today_iso)
+            cached_result = load_daily_cache(
+                cache_path, today_iso=today_iso, cache_ttl_days=cache_ttl_days
+            )
             if cached_result is not None:
                 return cached_result
 
@@ -1315,6 +1366,12 @@ def run_search(
             serialized = []
             for r in records:
                 r.tag = clean_tag
+                r.rank_quartile = rank_venue(
+                    r.venue,
+                    r.issn,
+                    cache_dir=cache_dir,
+                    cache_ttl_days=cache_ttl_days,
+                )
                 serialized.append(r.to_dict())
             all_papers.extend(serialized)
             source_status[src] = {
@@ -1335,12 +1392,8 @@ def run_search(
                 "error": str(exc),
             }
 
-    # Prioritize papers with higher known citation counts when --min-citations is used.
-    if min_citations is not None and min_citations > 0:
-        all_papers.sort(
-            key=lambda p: (p.get("citation_count") is not None, p.get("citation_count") or -1),
-            reverse=True,
-        )
+    all_papers = rerank_bm25(query, all_papers)
+    all_papers = all_papers[:limit]
 
     result: dict[str, Any] = {
         "metadata": {
@@ -1469,6 +1522,38 @@ def append_research_log(
     return log_path
 
 
+def _tokens(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9]+", normalize_whitespace(text).lower())
+
+
+def bm25_scores(query: str, papers: list[dict[str, Any]]) -> list[float]:
+    """Score title and abstract text against query terms with a compact BM25 model."""
+    query_terms = set(_tokens(query))
+    docs = [_tokens(f"{p.get('title', '')} {p.get('abstract', '')}") for p in papers]
+    if not query_terms or not docs:
+        return [0.0] * len(docs)
+    avg_len = sum(map(len, docs)) / len(docs) or 1.0
+    scores = []
+    for doc in docs:
+        frequencies = {term: doc.count(term) for term in query_terms}
+        score = 0.0
+        for term, frequency in frequencies.items():
+            if not frequency:
+                continue
+            doc_freq = sum(term in other for other in docs)
+            inverse = max(0.0, math.log(1 + (len(docs) - doc_freq + 0.5) / (doc_freq + 0.5)))
+            denominator = frequency + 1.2 * (1 - 0.75 + 0.75 * len(doc) / avg_len)
+            score += inverse * frequency * 2.2 / denominator
+        scores.append(score)
+    return scores
+
+
+def rerank_bm25(query: str, papers: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return papers in descending BM25 relevance, preserving order for ties."""
+    scores = bm25_scores(query, papers)
+    return [paper for _, paper in sorted(enumerate(papers), key=lambda item: (-scores[item[0]], item[0]))]
+
+
 def format_paper_summary_line(
     cite_key: str,
     paper: dict[str, Any],
@@ -1496,6 +1581,8 @@ def format_paper_summary_line(
         tags.append("[FULLTEXT]")
     if paper.get("local_pdf"):
         tags.append("[PDF]")
+    rank = str(paper.get("rank_quartile") or "None")
+    tags.append(f"[{rank}]" if rank != "None" else "[Rank: None]")
     tag_suffix = (" " + " ".join(tags)) if tags else ""
     return f"{cite_key} | {year_str} | {cites_str} | {title} | {source} | {ident}{tag_suffix}"
 
@@ -1567,6 +1654,22 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Bypass same-day query cache in <out-dir>/.cache/ and fetch fresh API results.",
     )
     parser.add_argument(
+        "--cache-ttl",
+        type=float,
+        default=1,
+        help="Cache lifetime in days (default: 1; 0 disables cache reads).",
+    )
+    parser.add_argument(
+        "--clear-cache",
+        action="store_true",
+        help="Remove this workspace's cached query results, then exit.",
+    )
+    parser.add_argument(
+        "--doctor",
+        action="store_true",
+        help="Check Python, optional configuration, workspace access, and API connectivity.",
+    )
+    parser.add_argument(
         "--fetch-fulltext",
         action="store_true",
         help=(
@@ -1597,6 +1700,38 @@ def build_arg_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def run_doctor(workspace: Path, timeout: int = 5) -> list[tuple[str, bool, str]]:
+    """Run lightweight environment and live endpoint diagnostics."""
+    checks: list[tuple[str, bool, str]] = []
+    py_ok = sys.version_info >= (3, 9)
+    checks.append(("Python >= 3.9", py_ok, sys.version.split()[0]))
+    checks.append(("PAPER_RESEARCH_EMAIL", True, "set" if os.environ.get("PAPER_RESEARCH_EMAIL") else "optional; not set"))
+    checks.append(("OPENALEX_API_KEY", True, "set" if os.environ.get("OPENALEX_API_KEY") else "optional; not set"))
+    try:
+        workspace.mkdir(parents=True, exist_ok=True)
+        probe = workspace / ".paper-research-doctor"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink()
+        checks.append(("Workspace writable", True, str(workspace)))
+    except OSError as exc:
+        checks.append(("Workspace writable", False, str(exc)))
+    endpoints = {
+        "arXiv": "https://export.arxiv.org/api/query?search_query=all:test&max_results=1",
+        "OpenAlex": "https://api.openalex.org/works?per-page=1",
+        "Crossref": "https://api.crossref.org/works?rows=1",
+    }
+    for name, url in endpoints.items():
+        started = time.monotonic()
+        try:
+            request = urllib.request.Request(url, headers={"User-Agent": build_user_agent()})
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                status = getattr(response, "status", 200)
+            checks.append((name, 200 <= status < 400, f"{(time.monotonic() - started) * 1000:.0f} ms (HTTP {status})"))
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            checks.append((name, False, str(exc)))
+    return checks
+
+
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -1606,6 +1741,29 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
 
+    out_dir = Path(args.out_dir)
+    if args.doctor:
+        checks = run_doctor(out_dir)
+        for name, ok, detail in checks:
+            print(f"{'OK' if ok else 'FAIL'} {name}: {detail}")
+        return 0 if all(ok for _, ok, _ in checks) else 1
+    if args.clear_cache:
+        cache_dir = out_dir / CACHE_SUBDIR
+        removed = 0
+        if cache_dir.exists():
+            for path in (
+                list(cache_dir.glob("query_*.json"))
+                + list(cache_dir.glob("venue_*.json"))
+                + [cache_dir / "search_results.json"]
+            ):
+                if path.is_file():
+                    path.unlink()
+                    removed += 1
+        print(f"Removed {removed} cached file(s) from {cache_dir}")
+        return 0
+    if not math.isfinite(args.cache_ttl) or args.cache_ttl < 0:
+        print("Error: --cache-ttl must be a finite number >= 0.", file=sys.stderr)
+        return 2
     if not args.query.strip() and not (args.snowball and args.snowball.strip()):
         print("Error: Provide --query and/or --snowball.", file=sys.stderr)
         return 2
@@ -1623,7 +1781,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
 
-    out_dir = Path(args.out_dir)
     clean_tag = normalize_whitespace(args.tag)
     query_str = args.query.strip()
     snowball_str = args.snowball.strip() if args.snowball else ""
@@ -1643,6 +1800,7 @@ def main(argv: list[str] | None = None) -> int:
             timeout=max(args.timeout, 1),
             cache_dir=out_dir / CACHE_SUBDIR,
             use_cache=not args.no_cache,
+            cache_ttl_days=args.cache_ttl,
         )
 
     if snowball_str:
@@ -1657,6 +1815,7 @@ def main(argv: list[str] | None = None) -> int:
                 timeout=max(args.timeout, 1),
                 cache_dir=out_dir / CACHE_SUBDIR,
                 use_cache=not args.no_cache,
+                cache_ttl_days=args.cache_ttl,
             )
         except ValueError as exc:
             print(f"Error: {exc}", file=sys.stderr)
@@ -1684,6 +1843,23 @@ def main(argv: list[str] | None = None) -> int:
         assert (search_result or snowball_result) is not None
         result = search_result if search_result is not None else snowball_result  # type: ignore[assignment]
 
+    if query_str:
+        result["papers"] = rerank_bm25(query_str, result["papers"])[:args.limit]
+        result["metadata"]["total_retrieved"] = len(result["papers"])
+    for paper in result["papers"]:
+        venue = str(paper.get("venue") or "")
+        is_preprint = bool(re.search(r"\barxiv\b", venue, re.IGNORECASE))
+        if is_preprint:
+            paper["rank_quartile"] = "None"
+        elif paper.get("rank_quartile") not in VALID_RANKS:
+            paper["rank_quartile"] = rank_venue(
+                venue,
+                str(paper.get("issn") or ""),
+                cache_dir=out_dir / CACHE_SUBDIR,
+                cache_ttl_days=args.cache_ttl,
+            )
+        if paper["rank_quartile"] in {"", "None", None}:
+            paper["rank_quartile"] = conference_ranking(venue)
     fulltext_summary: dict[str, Any] | None = None
     if args.fetch_fulltext and result["papers"]:
         fulltext_summary = fetch_arxiv_fulltext_markdown(

@@ -517,7 +517,7 @@ class TestBuildBibCore(unittest.TestCase):
             self.assertIn("| `full-text` | rag-audit |", upgraded_12)
             self.assertIn("| Old 11-col method | Old 11-col limit | Old 11-col rel |", upgraded_12)
 
-            # Manually append a second tag in the 12-col matrix and re-run with a different tag.
+            # Manually append a second tag in the 13-col matrix and re-run with a different tag.
             matrix_path.write_text(
                 upgraded_12.replace("| `full-text` | rag-audit |", "| `full-text` | rag-audit, manual-tag |"),
                 encoding="utf-8",
@@ -544,6 +544,135 @@ class TestBuildBibCore(unittest.TestCase):
             final_12 = matrix_path.read_text(encoding="utf-8")
             self.assertIn("| `full-text` | rag-audit, manual-tag, survey-2 |", final_12)
             self.assertIn("| Old 11-col method | Old 11-col limit | Old 11-col rel |", final_12)
+
+
+class TestV11BuildBibFeatures(unittest.TestCase):
+    def test_expanded_latex_and_pandoc_citation_variants(self) -> None:
+        text = (
+            r"\cite{a,b} \citep[see][p. 4]{c} \citet{d} \parencite{e} "
+            r"\textcite{f} \autocite{g}"
+            " [@h; @i]"
+        )
+        self.assertEqual(bb.extract_draft_citations(text), list("abcdefghi"))
+
+    def test_prune_bib_exports_only_draft_citations(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bib, draft, output = root / "references.bib", root / "draft.tex", root / "submission.bib"
+            bib.write_text(
+                "@article{used, title={Used}, author={A Author}, year={2024}}\n"
+                "@article{unused, title={Unused}, author={B Author}, year={2023}}\n",
+                encoding="utf-8",
+            )
+            draft.write_text(r"\citep{used}", encoding="utf-8")
+            selected = bb.prune_bib(draft, bib, output)
+            self.assertEqual([entry.cite_key for entry in selected], ["used"])
+            self.assertIn("@article{used,", output.read_text(encoding="utf-8"))
+            self.assertNotIn("@article{unused,", output.read_text(encoding="utf-8"))
+
+    def test_prune_bib_cli_creates_submission_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            (out_dir / "references.bib").write_text(
+                "@article{present, title={Paper}, author={A Author}, year={2024}}\n",
+                encoding="utf-8",
+            )
+            draft = out_dir / "draft.md"
+            draft.write_text("[@present]", encoding="utf-8")
+            self.assertEqual(bb.main(["--out-dir", tmp, "--prune-bib", str(draft)]), 0)
+            self.assertTrue((out_dir / "references_submission.bib").exists())
+
+    def test_apa_and_acm_reference_formatting(self) -> None:
+        entry = bb.BibEntry(
+            cite_key="smith2024", title="A Study of Citations",
+            authors=["Jane Smith", "John Doe"], year=2024,
+            venue="Journal of Research", doi="10.1000/example",
+            volume="12", number="2", pages="20-30",
+        )
+        apa = bb.format_reference(entry, "apa")
+        acm = bb.format_reference(entry, "acm")
+        self.assertIn("Smith, J.", apa)
+        self.assertIn("(2024)", apa)
+        self.assertIn("10.1000/example", apa)
+        self.assertIn("A Study of Citations", acm)
+        self.assertIn("Journal of Research", acm)
+
+    def test_matrix_has_thirteen_columns_and_selectable_style(self) -> None:
+        entry = bb.BibEntry(
+            cite_key="smith2024", title="A Paper", authors=["Jane Smith"],
+            year=2024, venue="Journal of Research",
+        )
+        matrix = bb.render_literature_matrix([entry], style="apa")
+        header = next(line for line in matrix.splitlines() if line.startswith("| Cite Key"))
+        row = next(line for line in matrix.splitlines() if "`smith2024`" in line)
+        self.assertEqual(header.count("|") - 1, 13)
+        self.assertIn("Rank / Quartile", header)
+        self.assertIn("APA Reference", header)
+        self.assertEqual(row.count("|") - 1, 13)
+
+    def test_acm_style_cli_updates_generated_matrix(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            source = out_dir / "results.json"
+            source.write_text(json.dumps({"papers": [{
+                "title": "An ACM Style Paper",
+                "authors": ["A Author"],
+                "year": 2024,
+                "venue": "NeurIPS",
+                "entry_type": "inproceedings",
+            }]}), encoding="utf-8")
+            self.assertEqual(
+                bb.main(["--input", str(source), "--out-dir", tmp, "--style", "acm"]), 0
+            )
+            matrix = (out_dir / "literature_matrix.md").read_text(encoding="utf-8")
+            self.assertIn("ACM Reference", matrix)
+            self.assertIn("CORE A*", matrix)
+
+    def test_matrix_static_conference_rank_and_preprint_none(self) -> None:
+        conference = bb.BibEntry(cite_key="acl2024", venue="ACL 2024")
+        preprint = bb.BibEntry(
+            cite_key="arxiv2024", venue="arXiv preprint", arxiv_id="2401.12345",
+            extra_fields={"rank_quartile": "CORE A*"},
+        )
+        matrix = bb.render_literature_matrix([conference, preprint])
+        rows = [line for line in matrix.splitlines() if line.startswith("| `")]
+        self.assertIn("| CORE A* |", rows[0])
+        self.assertIn("| None |", rows[1])
+
+    def test_invalid_cached_rank_is_not_emitted(self) -> None:
+        entry = bb.BibEntry(
+            cite_key="acl2024",
+            venue="ACL 2024",
+            extra_fields={"rank_quartile": "Q5"},
+        )
+        row = next(
+            line for line in bb.render_literature_matrix([entry]).splitlines()
+            if line.startswith("| `acl2024`")
+        )
+        self.assertIn("| CORE A* |", row)
+        self.assertNotIn("Q5", row)
+
+    def test_pdf_ready_is_a_supported_preserved_scope(self) -> None:
+        self.assertEqual(bb._normalize_source_scope("pdf-ready"), "pdf-ready")
+
+    def test_pdf_ready_citations_are_flagged_until_read(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            entry = bb.BibEntry(cite_key="paper2024", title="A Paper", year=2024)
+            bib = root / "references.bib"
+            draft = root / "draft.tex"
+            matrix = root / "literature_matrix.md"
+            bib.write_text(bb.render_bibtex([entry]), encoding="utf-8")
+            draft.write_text(r"\cite{paper2024}", encoding="utf-8")
+            matrix.write_text(
+                bb.render_literature_matrix(
+                    [entry],
+                    existing_notes={"paper2024": ("pdf-ready", "", "_TBD_", "_TBD_", "_TBD_")},
+                ),
+                encoding="utf-8",
+            )
+            audit = bb.audit_draft_citations(draft, bib, matrix)
+        self.assertEqual(audit["pdf_ready_cited"], ["paper2024"])
 
 
 if __name__ == "__main__":

@@ -1,34 +1,67 @@
 #!/usr/bin/env bash
-# One-line installer for paper-research (macOS / Linux)
-# Usage: curl -sSL https://raw.githubusercontent.com/justluan1/paper-research/main/install.sh | bash
+# Install or uninstall paper-research for one or more supported IDEs.
+# Usage: bash install.sh --ide all [--uninstall]
 
 set -euo pipefail
 
 REPO_URL="https://github.com/justluan1/paper-research.git"
-SKILLS_DIR="$HOME/.gemini/config/skills"
-TARGET_DIR="$SKILLS_DIR/paper-research"
+IDE="antigravity"
+UNINSTALL=false
+while (($#)); do
+  case "$1" in
+    --ide)
+      (($# >= 2)) || { echo "Error: --ide requires a value." >&2; exit 2; }
+      IDE="$2"
+      shift 2
+      ;;
+    --uninstall)
+      UNINSTALL=true
+      shift
+      ;;
+    -h|--help)
+      echo "Usage: install.sh [--ide antigravity|claude|codex|cursor|gemini|all] [--uninstall]"
+      exit 0
+      ;;
+    *)
+      echo "Error: unknown option $1" >&2
+      exit 2
+      ;;
+  esac
+done
 
-echo "==> Installing paper-research skill for Antigravity..."
+case "$IDE" in
+  antigravity) IDE_PATHS=(".gemini/config/skills") ;;
+  claude) IDE_PATHS=(".claude/skills") ;;
+  codex) IDE_PATHS=(".codex/skills") ;;
+  cursor) IDE_PATHS=(".cursor/skills") ;;
+  gemini) IDE_PATHS=(".gemini/skills") ;;
+  all) IDE_PATHS=(".gemini/config/skills" ".claude/skills" ".codex/skills" ".cursor/skills" ".gemini/skills") ;;
+  *) echo "Error: unsupported IDE '$IDE'." >&2; exit 2 ;;
+esac
 
 if ! command -v git >/dev/null 2>&1; then
-  echo "Error: git is required but was not found in PATH. Please install git and try again." >&2
+  echo "Error: git is required but was not found in PATH." >&2
   exit 1
 fi
 
-if ! command -v python3 >/dev/null 2>&1 && ! command -v python >/dev/null 2>&1; then
-  echo "Warning: Python 3 was not found in PATH. paper-research scripts require Python 3.9+ (stdlib only) to run." >&2
-fi
-
-mkdir -p "$SKILLS_DIR"
-
-if [ -L "$TARGET_DIR" ] || [ -e "$TARGET_DIR" ]; then
-  echo "==> Removing previous installation at $TARGET_DIR..."
-  rm -rf "$TARGET_DIR"
-fi
-
-echo "==> Cloning $REPO_URL -> $TARGET_DIR..."
-git clone --depth 1 "$REPO_URL" "$TARGET_DIR"
-
-echo ""
-echo "Successfully installed paper-research to: $TARGET_DIR"
-echo "Next step: Restart Antigravity, then invoke /paper-research in any project."
+for relative in "${IDE_PATHS[@]}"; do
+  parent="$HOME/$relative"
+  target="$parent/paper-research"
+  if [ "$UNINSTALL" = true ]; then
+    if [ -L "$target" ]; then
+      rm "$target"
+    elif [ -d "$target" ]; then
+      rm -rf -- "$target"
+    fi
+    echo "Removed $target"
+    continue
+  fi
+  mkdir -p "$parent"
+  if [ -L "$target" ]; then
+    rm "$target"
+  elif [ -e "$target" ]; then
+    rm -rf -- "$target"
+  fi
+  echo "Installing paper-research -> $target"
+  git clone --depth 1 "$REPO_URL" "$target"
+done

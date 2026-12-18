@@ -38,6 +38,7 @@ from _common import (  # noqa: E402
     normalize_whitespace,
     to_ascii_slug,
 )
+from _venue_rank import VALID_RANKS, rank_venue  # noqa: E402
 
 ENTRY_TYPE_PRIORITY = {
     "article": 4,
@@ -54,21 +55,21 @@ RIS_TYPE_MAP = {
 }
 
 MATRIX_HEADER_EN = (
-    "| Cite Key | Title | Authors | Year | Venue | DOI/URL | Source Scope | "
+    "| Cite Key | Title | Authors | Year | Venue | Rank / Quartile | DOI/URL | Source Scope | "
     "Topic/Tag | IEEE Reference | Method/Contribution | Limitations | Relevance/Novelty Notes |"
 )
 MATRIX_HEADER_VI = (
-    "| Cite Key | Tiêu đề gốc (Title) | Tác giả | Năm | Nơi công bố (Venue) | "
+    "| Cite Key | Tiêu đề gốc (Title) | Tác giả | Năm | Nơi công bố (Venue) | Xếp hạng / Quartile | "
     "DOI/URL | Source Scope | Chủ đề / Tag | Trích dẫn (IEEE) | Phương pháp / Đóng góp | Hạn chế | Liên quan / Độ mới |"
 )
 MATRIX_HEADER = MATRIX_HEADER_EN
 MATRIX_SEPARATOR = (
-    "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |"
+    "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |"
 )
 DEFAULT_PLACEHOLDER_EN = "_TBD_"
 DEFAULT_PLACEHOLDER_VI = "_Chưa phân tích_"
 DEFAULT_PLACEHOLDER = DEFAULT_PLACEHOLDER_EN
-VALID_SOURCE_SCOPES = {"full-text", "abstract-only"}
+VALID_SOURCE_SCOPES = {"full-text", "pdf-ready", "abstract-only"}
 DEFAULT_SOURCE_SCOPE = "abstract-only"
 VALID_LANGS = ("auto", "vi", "en")
 
@@ -226,10 +227,9 @@ def merge_entries(primary: BibEntry, incoming: BibEntry) -> BibEntry:
         abstract=primary.abstract,
         citation_count=primary.citation_count,
         source=primary.source or incoming.source,
-        source_scope=(
-            "full-text"
-            if (primary.source_scope == "full-text" or incoming.source_scope == "full-text")
-            else DEFAULT_SOURCE_SCOPE
+        source_scope=max(
+            (primary.source_scope, incoming.source_scope),
+            key={"abstract-only": 0, "pdf-ready": 1, "full-text": 2}.get,
         ),
         tag=_merge_tags(primary.tag, incoming.tag),
         local_pdf=primary.local_pdf or incoming.local_pdf,
@@ -719,6 +719,67 @@ def format_ieee_citation(entry: BibEntry, label: str | None = None) -> str:
     return f'[{tag}] {author_part}, "{title}."'
 
 
+def format_reference(entry: BibEntry, style: str = "ieee") -> str:
+    """Format a citation in a requested style using only present metadata."""
+    if style == "ieee":
+        return format_ieee_citation(entry)
+    if style == "apa":
+        authors = []
+        for author in entry.authors:
+            if "," in author:
+                surname, given = [part.strip() for part in author.split(",", 1)]
+            else:
+                parts = author.split()
+                surname, given = (parts[-1], " ".join(parts[:-1])) if parts else ("", "")
+            initials = " ".join(f"{part[0]}." for part in given.split() if part)
+            authors.append(f"{surname}, {initials}".strip(", "))
+        author_text = ", ".join(authors[:19])
+        if len(authors) > 19:
+            author_text += ", ..."
+        pieces = []
+        if author_text:
+            pieces.append(author_text)
+        if entry.year is not None:
+            pieces.append(f"({entry.year})")
+        pieces.append(entry.title.rstrip(".") + ".")
+        venue = entry.venue
+        if venue:
+            venue_text = venue
+            if entry.volume:
+                venue_text += f", {entry.volume}"
+                if entry.number:
+                    venue_text += f"({entry.number})"
+            if entry.pages:
+                venue_text += f", {entry.pages}"
+            pieces.append(venue_text + ".")
+        if entry.doi:
+            pieces.append(f"https://doi.org/{entry.doi}")
+        elif entry.url:
+            pieces.append(entry.url)
+        return " ".join(pieces)
+    parts = []
+    if entry.authors:
+        parts.append(", ".join(entry.authors) + ".")
+    if entry.year is not None:
+        parts.append(f"{entry.year}.")
+    if entry.title:
+        parts.append(entry.title.rstrip(".") + ".")
+    venue = entry.venue
+    if venue and entry.volume:
+        venue += f", vol. {entry.volume}"
+        if entry.number:
+            venue += f", no. {entry.number}"
+        if entry.pages:
+            venue += f", pp. {entry.pages}"
+    if venue:
+        parts.append(venue + ".")
+    if entry.doi:
+        parts.append(f"https://doi.org/{entry.doi}.")
+    elif entry.url:
+        parts.append(entry.url + ".")
+    return " ".join(parts)
+
+
 def _escape_md_cell(text: str) -> str:
     return normalize_whitespace(text).replace("|", r"\|")
 
@@ -753,17 +814,28 @@ def parse_existing_matrix_notes(matrix_path: Path) -> dict[str, tuple[str, str, 
     if not matrix_path.exists():
         return {}
     notes: dict[str, tuple[str, str, str, str, str]] = {}
+    has_rank_column = False
     for raw_line in matrix_path.read_text(encoding="utf-8").splitlines():
         line = raw_line.strip()
         if not line.startswith("|") or not line.endswith("|"):
             continue
         cells = [c.strip() for c in re.split(r"(?<!\\)\|", line[1:-1])]
+        if any(
+            "rank / quartile" in cell.lower() or "xếp hạng / quartile" in cell.lower()
+            for cell in cells
+        ):
+            has_rank_column = True
+            continue
         if len(cells) < 9:
             continue
         key_cell = cells[0].strip("` ")
         if not key_cell or key_cell.lower() == "cite key" or set(key_cell) <= {"-", ":"}:
             continue
-        if len(cells) >= 12:
+        if has_rank_column and len(cells) >= 13:
+            scope = _normalize_source_scope(cells[7])
+            tag_val = _merge_tags(cells[8])
+            notes[key_cell] = (scope, tag_val, cells[10], cells[11], cells[12])
+        elif len(cells) >= 12:
             scope = _normalize_source_scope(cells[6])
             tag_val = _merge_tags(cells[7])
             notes[key_cell] = (scope, tag_val, cells[9], cells[10], cells[11])
@@ -818,27 +890,29 @@ def render_literature_matrix(
     entries: list[BibEntry],
     existing_notes: dict[str, tuple[str, str, str, str, str]] | None = None,
     lang: str = "en",
+    style: str = "ieee",
 ) -> str:
-    """Render the 12-column Markdown literature matrix in 'en' or 'vi', preserving scope, tags & notes."""
+    """Render the 13-column Markdown literature matrix while preserving notes."""
     preserved = existing_notes or {}
     is_vi = lang == "vi"
     heading = "# Ma trận Tổng quan Tài liệu (Literature Matrix)" if is_vi else "# Literature Matrix"
     note_line = (
         (
             "> Được cập nhật tự động bởi `scripts/build_bib.py`. Giữ nguyên tiêu đề gốc, tác giả, venue, "
-            "`cite_key` và `Source Scope` (`abstract-only` mặc định; chỉ nâng lên `full-text` sau khi đọc "
-            "toàn văn Open Access / PDF). Cột `Source Scope`, `Chủ đề / Tag` và 3 cột nhận xét phân tích "
+            "`cite_key` và `Source Scope` (`abstract-only` mặc định; `pdf-ready` sau khi tải PDF; "
+            "`full-text` sau khi trích arXiv HTML5 hoặc kiểm tra PDF). Các cột phạm vi, tag và ghi chú "
             "được bảo toàn khi chạy cập nhật cộng dồn."
         )
         if is_vi
         else (
             "> Auto-maintained by `scripts/build_bib.py`. `Source Scope` defaults to `abstract-only` "
-            "(upgrade to `full-text` only after reading the full Open Access text / PDF). "
+            "(`pdf-ready` after PDF download; `full-text` after arXiv HTML5 extraction or PDF inspection). "
             "`Source Scope`, `Topic/Tag`, and analytical columns (`Method/Contribution`, `Limitations`, "
             "`Relevance/Novelty Notes`) are preserved across incremental updates."
         )
     )
     header = MATRIX_HEADER_VI if is_vi else MATRIX_HEADER_EN
+    header = header.replace("IEEE", style.upper())
     placeholder = DEFAULT_PLACEHOLDER_VI if is_vi else DEFAULT_PLACEHOLDER_EN
 
     lines = [
@@ -853,9 +927,10 @@ def render_literature_matrix(
         prev = preserved.get(entry.cite_key)
         if prev is not None:
             prev_scope, prev_tag, method_col, limit_col, rel_col = prev
+            scopes = (prev_scope, entry.source_scope)
             scope_val = (
-                "full-text"
-                if (prev_scope == "full-text" or entry.source_scope == "full-text")
+                "full-text" if "full-text" in scopes
+                else "pdf-ready" if "pdf-ready" in scopes
                 else DEFAULT_SOURCE_SCOPE
             )
             tag_val = _merge_tags(prev_tag, entry.tag)
@@ -870,16 +945,23 @@ def render_literature_matrix(
             scope_val = _normalize_source_scope(entry.source_scope)
             tag_val = _merge_tags(entry.tag)
             method_col, limit_col, rel_col = placeholder, placeholder, placeholder
+        if entry.arxiv_id and _is_generic_venue(entry.venue):
+            rank_value = "None"
+        elif entry.extra_fields.get("rank_quartile") in VALID_RANKS - {"None"}:
+            rank_value = entry.extra_fields["rank_quartile"]
+        else:
+            rank_value = rank_venue(entry.venue)
         row = [
             f"`{entry.cite_key}`",
             _escape_md_cell(entry.title or "Untitled"),
             _escape_md_cell(_format_authors_short(entry.authors)),
             str(entry.year) if entry.year else "n.d.",
             _escape_md_cell(entry.venue or "-"),
+            _escape_md_cell(rank_value),
             _format_doi_or_url(entry),
             f"`{scope_val}`",
             _escape_md_cell(tag_val) if tag_val else "-",
-            _escape_md_cell(format_ieee_citation(entry)),
+            _escape_md_cell(format_reference(entry, style)),
             method_col or placeholder,
             limit_col or placeholder,
             rel_col or placeholder,
@@ -927,6 +1009,11 @@ def load_papers_from_json(path: Path) -> list[BibEntry]:
                 source_scope=_normalize_source_scope(str(item.get("source_scope") or "")),
                 tag=_merge_tags(str(item.get("tag") or "")),
                 local_pdf=normalize_whitespace(str(item.get("local_pdf") or "")),
+                extra_fields={
+                    key: str(item.get(key) or "")
+                    for key in ("rank_quartile", "issn")
+                    if item.get(key)
+                },
             )
         )
     return entries
@@ -986,6 +1073,22 @@ def extract_draft_citations(draft_text: str) -> list[str]:
     return found
 
 
+def prune_bib(draft_path: Path, bib_path: Path, output_path: Path) -> list[BibEntry]:
+    """Write only bibliography entries cited by a draft to output_path."""
+    if not draft_path.exists():
+        raise FileNotFoundError(f"Draft file not found: {draft_path}")
+    if not bib_path.exists():
+        raise FileNotFoundError(f"BibTeX file not found: {bib_path}")
+    cited = set(extract_draft_citations(draft_path.read_text(encoding="utf-8")))
+    entries = [
+        entry for entry in parse_bibtex_text(bib_path.read_text(encoding="utf-8"))
+        if entry.cite_key in cited
+    ]
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(render_bibtex(entries), encoding="utf-8", newline="\n")
+    return entries
+
+
 def verify_draft_citations(draft_path: Path, bib_path: Path) -> tuple[list[str], list[str]]:
     """Compare citations in draft_path against cite_keys in bib_path."""
     if not draft_path.exists():
@@ -1014,17 +1117,21 @@ def audit_draft_citations(
     unused_bib_keys = [e.cite_key for e in bib_entries if e.cite_key and e.cite_key not in cited_set]
 
     abstract_only_cited: list[str] = []
+    pdf_ready_cited: list[str] = []
     if matrix_path is not None and matrix_path.exists():
         matrix_notes = parse_existing_matrix_notes(matrix_path)
         for key in verified:
             row = matrix_notes.get(key)
             if row is not None and row[0] == "abstract-only":
                 abstract_only_cited.append(key)
+            elif row is not None and row[0] == "pdf-ready":
+                pdf_ready_cited.append(key)
 
     return {
         "verified": verified,
         "missing": missing,
         "abstract_only_cited": abstract_only_cited,
+        "pdf_ready_cited": pdf_ready_cited,
         "unused_bib_keys": unused_bib_keys,
     }
 
@@ -1168,6 +1275,18 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=None,
         help="Verify that all LaTeX/Markdown citations in the given draft file exist in references.bib.",
     )
+    parser.add_argument(
+        "--prune-bib",
+        default=None,
+        metavar="DRAFT",
+        help="Export cited entries only to <out-dir>/references_submission.bib.",
+    )
+    parser.add_argument(
+        "--style",
+        choices=("ieee", "apa", "acm"),
+        default="ieee",
+        help="Reference style for literature_matrix.md and console citation output (default: ieee).",
+    )
     return parser
 
 
@@ -1185,6 +1304,19 @@ def main(argv: list[str] | None = None) -> int:
     matrix_path = out_dir / args.matrix_file
     ris_path = out_dir / args.ris_file
 
+    if args.prune_bib:
+        try:
+            selected = prune_bib(
+                Path(args.prune_bib),
+                bib_path,
+                out_dir / "references_submission.bib",
+            )
+        except FileNotFoundError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+        print(f"Exported {len(selected)} cited reference(s) -> {out_dir / 'references_submission.bib'}")
+        return 0
+
     if args.verify_draft:
         try:
             audit = audit_draft_citations(Path(args.verify_draft), bib_path, matrix_path=matrix_path)
@@ -1195,6 +1327,7 @@ def main(argv: list[str] | None = None) -> int:
         verified = audit["verified"]
         missing = audit["missing"]
         abstract_only = audit["abstract_only_cited"]
+        pdf_ready = audit["pdf_ready_cited"]
         unused = audit["unused_bib_keys"]
         total = len(verified) + len(missing)
 
@@ -1209,6 +1342,11 @@ def main(argv: list[str] | None = None) -> int:
                 f"  - [WARNING] Cited abstract-only papers ({len(abstract_only)}) "
                 "— verify no experimental numbers were extrapolated: "
                 + ", ".join(abstract_only)
+            )
+        if pdf_ready:
+            print(
+                f"  - [WARNING] PDF-ready papers not confirmed read ({len(pdf_ready)}): "
+                + ", ".join(pdf_ready)
             )
         if unused:
             print(f"  - [INFO] Unused entries in references.bib ({len(unused)}): " + ", ".join(unused))
@@ -1274,12 +1412,22 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     out_dir.mkdir(parents=True, exist_ok=True)
+    for entry in merged_entries:
+        stored_rank = entry.extra_fields.get("rank_quartile", "")
+        if stored_rank not in VALID_RANKS - {"None"}:
+            entry.extra_fields["rank_quartile"] = rank_venue(
+                entry.venue,
+                entry.extra_fields.get("issn", ""),
+                cache_dir=out_dir / CACHE_SUBDIR,
+            )
     existing_notes = parse_existing_matrix_notes(matrix_path)
     effective_lang = resolve_language(args.lang, matrix_path, query_hints)
 
     bib_path.write_text(render_bibtex(merged_entries), encoding="utf-8", newline="\n")
     matrix_path.write_text(
-        render_literature_matrix(merged_entries, existing_notes=existing_notes, lang=effective_lang),
+        render_literature_matrix(
+            merged_entries, existing_notes=existing_notes, lang=effective_lang, style=args.style
+        ),
         encoding="utf-8",
         newline="\n",
     )
@@ -1293,6 +1441,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  {upg_msg}")
     print(f"Updated: {bib_path}")
     print(f"Updated: {matrix_path}")
+    for entry in merged_entries:
+        print(format_reference(entry, args.style))
 
     if args.export_ris:
         ris_path.write_text(render_ris(merged_entries), encoding="utf-8", newline="\n")

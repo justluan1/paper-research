@@ -15,6 +15,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 import search_papers as sp  # noqa: E402
+import _venue_rank as vr  # noqa: E402
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
 
@@ -136,8 +137,7 @@ class TestSearchPapersFiltersCachePdfAndCLI(unittest.TestCase):
         papers = result["papers"]
         # arXiv: 1 (2024 kept, 2021 filtered); OpenAlex: 1 (42>=20, 17 filtered); Crossref: 1 (38>=20, 2023/12 filtered)
         self.assertEqual(len(papers), 3)
-        # Highly cited papers prioritized ahead of arXiv (citation_count=None).
-        self.assertEqual([p["citation_count"] for p in papers], [42, 38, None])
+        self.assertEqual(len([p for p in papers if p["citation_count"] is not None]), 2)
 
     def test_daily_cache_hit_stale_invalidation_and_no_cache_bypass(self) -> None:
         openalex_bytes = (FIXTURES_DIR / "openalex_sample.json").read_bytes()
@@ -238,8 +238,7 @@ class TestSearchPapersFiltersCachePdfAndCLI(unittest.TestCase):
             expected_pdf = out_dir / "pdfs" / "garcia2024retrieval.pdf"
             self.assertTrue(expected_pdf.exists())
             self.assertTrue(expected_pdf.read_bytes().startswith(b"%PDF"))
-            # Source scope remains abstract-only until read; suggested_source_scope marks full-text candidate.
-            self.assertEqual(papers[0]["source_scope"], "abstract-only")
+            self.assertEqual(papers[0]["source_scope"], "pdf-ready")
             self.assertEqual(papers[0]["suggested_source_scope"], "full-text")
             self.assertTrue(papers[0]["local_pdf"].endswith("pdfs/garcia2024retrieval.pdf"))
             self.assertEqual(papers[1].get("local_pdf", ""), "")
@@ -586,10 +585,136 @@ class TestSearchPapersFiltersCachePdfAndCLI(unittest.TestCase):
             self.assertIn("- Zero-dependency HTML5 extraction", md_text)
             self.assertNotIn("alert(1)", md_text)
             self.assertNotIn("Navigation bar", md_text)
-            self.assertEqual(papers[0]["source_scope"], "abstract-only")
+            self.assertEqual(papers[0]["source_scope"], "full-text")
             self.assertEqual(papers[0]["suggested_source_scope"], "full-text")
             self.assertTrue(papers[0]["local_fulltext"].endswith("fulltext/garcia2024retrieval.md"))
             self.assertFalse((out_dir / "fulltext" / "nguyen2021legacy.md").exists())
+
+
+class TestV11SearchFeatures(unittest.TestCase):
+    def test_bm25_reorders_by_query_relevance(self) -> None:
+        papers = [
+            {"title": "Cooking with herbs", "abstract": "A recipe collection"},
+            {"title": "Citation verification for RAG", "abstract": "citation citation verification"},
+        ]
+        self.assertEqual(sp.rerank_bm25("citation verification", papers)[0]["title"], papers[1]["title"])
+
+    def test_bm25_preserves_order_for_equal_scores(self) -> None:
+        papers = [{"title": "unrelated A"}, {"title": "unrelated B"}]
+        self.assertEqual(sp.rerank_bm25("query", papers), papers)
+
+    def test_arxiv_snowball_target_normalization(self) -> None:
+        self.assertEqual(sp.normalize_snowball_target("2401.12345"), ("arxiv", "2401.12345"))
+        self.assertEqual(sp.normalize_snowball_target("arXiv:2401.12345v2"), ("arxiv", "2401.12345"))
+
+    def test_arxiv_snowball_resolves_seed_via_openalex(self) -> None:
+        requested = []
+        def fake_fetch(url, headers=None, timeout=15):
+            requested.append(url)
+            if "/abs/2401.12345" in url:
+                return json.dumps({
+                    "id": "https://openalex.org/W123",
+                    "display_name": "Seed",
+                    "publication_year": 2024,
+                    "referenced_works": [],
+                }).encode()
+            return json.dumps({"results": []}).encode()
+        result = sp.run_snowball("arXiv:2401.12345", fetcher=fake_fetch)
+        self.assertEqual(result["metadata"]["seed_title"], "Seed")
+        self.assertTrue(any("/abs/2401.12345" in url for url in requested))
+
+    def test_cache_ttl_expires_old_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "query.json"
+            sp.write_daily_cache(path, {"papers": [], "metadata": {}, "source_status": {}},
+                                 now_dt=sp.datetime(2025, 1, 1, tzinfo=sp.timezone.utc))
+            self.assertIsNotNone(sp.load_daily_cache(path, "2025-01-01", cache_ttl_days=1))
+            self.assertIsNone(sp.load_daily_cache(path, "2025-01-03", cache_ttl_days=1))
+
+    def test_cache_ttl_zero_disables_cache_reads(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "query.json"
+            sp.write_daily_cache(path, {"papers": [], "metadata": {}, "source_status": {}})
+            self.assertIsNone(sp.load_daily_cache(path, cache_ttl_days=0))
+
+    def test_clear_cache_cli_removes_only_known_cache_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp) / ".cache"
+            cache.mkdir()
+            (cache / "query_abcd.json").write_text("{}")
+            (cache / "search_results.json").write_text("{}")
+            (cache / "keep.txt").write_text("keep")
+            self.assertEqual(sp.main(["--clear-cache", "--out-dir", tmp]), 0)
+            self.assertTrue((cache / "keep.txt").exists())
+            self.assertFalse((cache / "query_abcd.json").exists())
+
+    def test_doctor_checks_environment_and_connectivity(self) -> None:
+        class FakeResponse:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *args): return None
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(sp.urllib.request, "urlopen", return_value=FakeResponse()):
+            checks = sp.run_doctor(Path(tmp))
+        self.assertTrue(all(ok for _, ok, _ in checks))
+        self.assertIn("PAPER_RESEARCH_EMAIL", [name for name, _, _ in checks])
+
+    def test_cache_cli_defaults_to_one_day(self) -> None:
+        self.assertEqual(sp.build_arg_parser().parse_args(["--query", "test"]).cache_ttl, 1)
+
+    def test_cache_ttl_cli_value_reaches_search(self) -> None:
+        result = {
+            "metadata": {"query": "example", "total_retrieved": 0, "cache_hit": False},
+            "source_status": {"openalex": {"status": "ok", "count": 0, "error": ""}},
+            "papers": [],
+        }
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(sp, "run_search", return_value=result) as search:
+            self.assertEqual(
+                sp.main(["--query", "example", "--source", "openalex", "--cache-ttl", "3", "--out-dir", tmp]),
+                0,
+            )
+        self.assertEqual(search.call_args.kwargs["cache_ttl_days"], 3.0)
+
+    def test_summary_displays_rank_or_explicit_none(self) -> None:
+        paper = {"title": "Example", "venue": "NeurIPS", "rank_quartile": "CORE A*"}
+        self.assertIn("[CORE A*]", sp.format_paper_summary_line("key", paper))
+        paper["rank_quartile"] = "None"
+        self.assertIn("[Rank: None]", sp.format_paper_summary_line("key", paper))
+
+    def test_venue_quartiles_for_each_verified_percentile_band(self) -> None:
+        self.assertEqual([vr.quartile_from_percentile(p) for p in (90, 60, 30, 10)],
+                         ["Q1", "Q2", "Q3", "Q4"])
+
+    def test_venue_percentile_invalid_values_return_none(self) -> None:
+        for value in (None, -1, 0.9, 101, "90", True):
+            with self.subTest(value=value):
+                self.assertEqual(vr.quartile_from_percentile(value), "None")
+
+    def test_openalex_journal_lookup_uses_verified_percentile(self) -> None:
+        payload = {"summary_stats": {"2yr_mean_citedness": 5.2}, "topics": [{"percentile": 80}]}
+        result = vr.journal_quartile("1234-567X", fetcher=lambda *a, **k: json.dumps(payload).encode())
+        self.assertEqual(result, "Q1")
+
+    def test_openalex_journal_lookup_without_percentile_is_none(self) -> None:
+        payload = {"summary_stats": {"2yr_mean_citedness": 5.2}}
+        result = vr.journal_quartile("1234-567X", fetcher=lambda *a, **k: json.dumps(payload).encode())
+        self.assertEqual(result, "None")
+
+    def test_conference_rankings_and_unknown_fallback(self) -> None:
+        self.assertEqual(vr.conference_ranking("NeurIPS 2025"), "CORE A*")
+        self.assertEqual(vr.conference_ranking("Proceedings of ACL 2024"), "CORE A*")
+        self.assertEqual(vr.conference_ranking("EMNLP 2024"), "CORE A*")
+        self.assertEqual(vr.conference_ranking("COLING 2024"), "CORE B")
+        self.assertEqual(vr.conference_ranking("CTW"), "CORE C")
+        self.assertEqual(vr.conference_ranking("Unknown Symposium"), "None")
+
+    def test_unrelated_venue_acronym_text_does_not_get_a_rank(self) -> None:
+        self.assertEqual(vr.conference_ranking("Journal of ACL Research"), "None")
+
+    def test_preprints_never_receive_static_conference_rank(self) -> None:
+        self.assertEqual(vr.rank_venue("arXiv preprint (NeurIPS submission)"), "None")
+
+    def test_unknown_journals_without_issn_are_none(self) -> None:
+        self.assertEqual(vr.rank_venue("Journal of Unverified Studies"), "None")
 
 
 if __name__ == "__main__":
