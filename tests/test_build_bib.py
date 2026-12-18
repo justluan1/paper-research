@@ -675,5 +675,268 @@ class TestV11BuildBibFeatures(unittest.TestCase):
         self.assertEqual(audit["pdf_ready_cited"], ["paper2024"])
 
 
+class TestV111BuildBibFeatures(unittest.TestCase):
+    def test_retracted_bibtex_persistence_round_trip_and_monotonic_merge(self) -> None:
+        retracted = bb.BibEntry(
+            cite_key="doe2024bad",
+            entry_type="article",
+            title="Fabricated Results",
+            authors=["Jane Doe"],
+            year=2024,
+            venue="Journal of Errors",
+            doi="10.1000/bad.2024",
+            retracted=True,
+            retraction_reason="OpenAlex is_retracted=true",
+        )
+        clean = bb.BibEntry(
+            cite_key="smith2024clean",
+            entry_type="article",
+            title="Verified Study",
+            authors=["John Smith"],
+            year=2024,
+            venue="Journal of Science",
+            doi="10.1000/clean.2024",
+            retracted=False,
+        )
+
+        bib_v1 = bb.render_bibtex([retracted, clean])
+        self.assertIn("% [RETRACTED] OpenAlex is_retracted=true\n@article{doe2024bad,", bib_v1)
+
+        parsed = bb.parse_bibtex_text(bib_v1)
+        self.assertEqual(len(parsed), 2)
+        self.assertTrue(parsed[0].retracted)
+        self.assertEqual(parsed[0].retraction_reason, "OpenAlex is_retracted=true")
+        self.assertFalse(parsed[1].retracted)
+        self.assertEqual(bb.render_bibtex(parsed), bib_v1)
+
+        # Merging a clean arXiv record with a retracted Crossref record preserves retracted=True.
+        preprint = bb.BibEntry(
+            cite_key="doe2024bad",
+            entry_type="misc",
+            title="Fabricated Results",
+            authors=["Jane Doe"],
+            year=2024,
+            venue="arXiv preprint",
+            arxiv_id="2401.99999",
+            retracted=False,
+        )
+        merged = bb.merge_entries(preprint, retracted)
+        self.assertTrue(merged.retracted)
+        self.assertEqual(merged.retraction_reason, "OpenAlex is_retracted=true")
+
+    def test_retracted_prefix_in_literature_matrix(self) -> None:
+        retracted = bb.BibEntry(
+            cite_key="doe2024bad",
+            entry_type="article",
+            title="Fabricated Results",
+            authors=["Jane Doe"],
+            year=2024,
+            venue="Journal of Errors",
+            retracted=True,
+        )
+        already_prefixed = bb.BibEntry(
+            cite_key="roe2024bad",
+            entry_type="article",
+            title="[RETRACTED] Already Prefixed Paper",
+            authors=["Richard Roe"],
+            year=2024,
+            venue="Journal of Errors",
+            retracted=True,
+        )
+        matrix = bb.render_literature_matrix([retracted, already_prefixed])
+        self.assertIn("| `doe2024bad` | [RETRACTED] Fabricated Results |", matrix)
+        self.assertIn("| `roe2024bad` | [RETRACTED] Already Prefixed Paper |", matrix)
+        self.assertNotIn("[RETRACTED] [RETRACTED]", matrix)
+
+    def test_verify_draft_blocks_retracted_from_bib_even_without_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "paper-research"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            retracted = bb.BibEntry(
+                cite_key="doe2024bad",
+                entry_type="article",
+                title="Fabricated Results",
+                authors=["Jane Doe"],
+                year=2024,
+                doi="10.1000/bad.2024",
+                retracted=True,
+                retraction_reason="Crossref updated-by:retraction",
+            )
+            bib_path = out_dir / "references.bib"
+            bib_path.write_text(bb.render_bibtex([retracted]), encoding="utf-8")
+            # Intentionally no .cache/ directory exists.
+            draft_path = out_dir / "draft.tex"
+            draft_path.write_text(r"Prior work \cite{doe2024bad} claimed strong results.", encoding="utf-8")
+
+            audit = bb.audit_draft_citations(draft_path, bib_path)
+            self.assertEqual(audit["retracted_cited"], ["doe2024bad"])
+            rc = bb.main(["--out-dir", str(out_dir), "--verify-draft", str(draft_path)])
+            self.assertEqual(rc, 1)
+
+    def test_verify_draft_blocks_retracted_from_cache_json_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "paper-research"
+            cache_dir = out_dir / ".cache"
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            # references.bib lacks % [RETRACTED], but .cache/search_results.json flags it.
+            bib_path = out_dir / "references.bib"
+            bib_path.write_text(
+                "@article{doe2024bad,\n  title = {Fabricated Results},\n  author = {Jane Doe},\n"
+                "  year = {2024},\n  doi = {10.1000/bad.2024}\n}\n",
+                encoding="utf-8",
+            )
+            (cache_dir / "search_results.json").write_text(
+                json.dumps(
+                    {
+                        "papers": [
+                            {
+                                "title": "Fabricated Results",
+                                "authors": ["Jane Doe"],
+                                "year": 2024,
+                                "doi": "10.1000/bad.2024",
+                                "retracted": True,
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            draft_path = out_dir / "draft.md"
+            draft_path.write_text("As shown in [@doe2024bad], results varied.", encoding="utf-8")
+
+            rc = bb.main(["--out-dir", str(out_dir), "--verify-draft", str(draft_path)])
+            self.assertEqual(rc, 1)
+
+    def test_export_prisma_en_and_vi_from_screening_stats(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "paper-research"
+            cache_dir = out_dir / ".cache"
+            cache_dir.mkdir(parents=True, exist_ok=True)
+
+            # Seed realistic screening_stats.json + search_results.json with 1 duplicate & mixed scopes.
+            (cache_dir / "screening_stats.json").write_text(
+                json.dumps(
+                    {
+                        "updated_at": "2026-12-18T10:00:00+00:00",
+                        "runs": [{"query": "citation verification"}],
+                        "screening_totals": {
+                            "identified_by_source": {"arxiv": 5, "openalex": 6, "crossref": 4},
+                            "total_identified": 15,
+                            "excluded_by_year": 3,
+                            "excluded_by_citations": 2,
+                            "excluded_by_retraction": 1,
+                            "excluded_by_limit": 5,
+                            "duplicates_removed_in_search": 0,
+                            "retained_after_search": 4,
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (cache_dir / "search_results.json").write_text(
+                json.dumps(
+                    {
+                        "papers": [
+                            {
+                                "title": "Paper Alpha Fulltext",
+                                "authors": ["Alice Smith"],
+                                "year": 2025,
+                                "doi": "10.1000/alpha",
+                                "source": "arxiv",
+                                "source_scope": "full-text",
+                            },
+                            {
+                                "title": "Paper Alpha Fulltext",
+                                "authors": ["Alice Smith"],
+                                "year": 2025,
+                                "doi": "10.1000/alpha",
+                                "source": "openalex",
+                                "source_scope": "abstract-only",
+                            },
+                            {
+                                "title": "Paper Beta PDF Ready",
+                                "authors": ["Bob Lee"],
+                                "year": 2024,
+                                "doi": "10.1000/beta",
+                                "source": "crossref",
+                                "source_scope": "pdf-ready",
+                            },
+                            {
+                                "title": "Paper Gamma Abstract Only",
+                                "authors": ["Cara Diaz"],
+                                "year": 2024,
+                                "doi": "10.1000/gamma",
+                                "source": "openalex",
+                                "source_scope": "abstract-only",
+                            },
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            rc_en = bb.main(["--out-dir", str(out_dir), "--lang", "en", "--export-prisma"])
+            self.assertEqual(rc_en, 0)
+            prisma_path = out_dir / "prisma_summary.md"
+            self.assertTrue(prisma_path.exists())
+            en_text = prisma_path.read_text(encoding="utf-8")
+            self.assertIn("# PRISMA 2020 Systematic Review Flow Summary", en_text)
+            self.assertIn("`.cache/screening_stats.json`", en_text)
+            self.assertIn("| **Identification** | Records identified from databases | 15 |", en_text)
+            self.assertIn("| **Identification** | Duplicate records removed | 1 |", en_text)
+            self.assertIn("| **Screening** | Records screened | 14 |", en_text)
+            self.assertIn("| **Included** | **Final studies included** | **3** | `full-text`: 1, `pdf-ready`: 1, `abstract-only`: 1 |", en_text)
+            self.assertIn("IDENTIFICATION: Records identified from databases", en_text)
+
+            # Standalone Vietnamese export
+            rc_vi = bb.main(["--out-dir", str(out_dir), "--lang", "vi", "--export-prisma", "--input"])
+            self.assertEqual(rc_vi, 0)
+            vi_text = prisma_path.read_text(encoding="utf-8")
+            self.assertIn("Tổng hợp Sàng lọc PRISMA 2020", vi_text)
+            self.assertIn("`full-text`: 1, `pdf-ready`: 1, `abstract-only`: 1", vi_text)
+
+    def test_export_prisma_falls_back_to_research_log_when_stats_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "paper-research"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / "research_log.md").write_text(
+                "# Research Log\n\n"
+                "| Timestamp (UTC) | Query | Year From | Tag | Results by Source | Papers Kept |\n"
+                "| :--- | :--- | :--- | :--- | :--- | :--- |\n"
+                "| 2026-12-18 10:00:00Z | test | 2023 | rag | arxiv:3, openalex:4, crossref:ERR | 5 |\n",
+                encoding="utf-8",
+            )
+            e1 = bb.BibEntry(cite_key="a2024", title="Paper A", year=2024, source_scope="full-text")
+            e2 = bb.BibEntry(cite_key="b2024", title="Paper B", year=2024, source_scope="abstract-only")
+            (out_dir / "references.bib").write_text(bb.render_bibtex([e1, e2]), encoding="utf-8")
+            (out_dir / "literature_matrix.md").write_text(bb.render_literature_matrix([e1, e2]), encoding="utf-8")
+
+            rc = bb.main(["--out-dir", str(out_dir), "--export-prisma"])
+            self.assertEqual(rc, 0)
+            prisma_text = (out_dir / "prisma_summary.md").read_text(encoding="utf-8")
+            self.assertIn("`research_log.md (fallback)`", prisma_text)
+            self.assertIn("arxiv: 3, openalex: 4", prisma_text)
+            self.assertIn("`full-text`: 1, `pdf-ready`: 0, `abstract-only`: 1", prisma_text)
+
+    def test_skill_md_under_85_lines_rubric_and_citation_cff(self) -> None:
+        skill_text = (REPO_ROOT / "SKILL.md").read_text(encoding="utf-8")
+        skill_lines = skill_text.splitlines()
+        self.assertLess(len(skill_lines), 85)
+        self.assertIn("references/reviewer_rubric.md", skill_text)
+
+        rubric_path = REPO_ROOT / "references" / "reviewer_rubric.md"
+        self.assertTrue(rubric_path.exists())
+        rubric_text = rubric_path.read_text(encoding="utf-8")
+        self.assertIn("Rebuttal", rubric_text)
+        self.assertIn("Ablation", rubric_text)
+
+        cff_path = REPO_ROOT / "CITATION.cff"
+        self.assertTrue(cff_path.exists())
+        cff_text = cff_path.read_text(encoding="utf-8")
+        self.assertIn("cff-version: 1.2.0", cff_text)
+        self.assertIn('version: "1.1.1"', cff_text)
+        self.assertIn("justluan1", cff_text)
+
+
 if __name__ == "__main__":
     unittest.main()

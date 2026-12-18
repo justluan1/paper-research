@@ -51,6 +51,10 @@ CORE_RANKINGS = {
 }
 
 _ARXIV_RE = re.compile(r"\barxiv\b", re.IGNORECASE)
+_NON_ACCEPTED_RE = re.compile(
+    r"\b(?:arxiv|preprint|submitted|under\s+review|withdrawn|rejected|desk\s+rejected)\b",
+    re.IGNORECASE,
+)
 _ISSN_RE = re.compile(r"^\d{4}-?\d{3}[\dX]$", re.IGNORECASE)
 
 
@@ -77,7 +81,7 @@ def _venue_key(name: str) -> str:
 
 def conference_ranking(venue: str) -> str:
     """Return a known static CORE ranking, never infer from venue wording."""
-    if _ARXIV_RE.search(venue):
+    if _NON_ACCEPTED_RE.search(venue):
         return "None"
     normalized = _venue_key(venue)
     if not normalized:
@@ -181,7 +185,7 @@ def rank_venue(
     cache_ttl_days: float = 1,
 ) -> str:
     """Return verified journal quartile or known CORE conference ranking, else None."""
-    if _ARXIV_RE.search(venue):
+    if _NON_ACCEPTED_RE.search(venue):
         return "None"
     conference = conference_ranking(venue)
     if conference != "None":

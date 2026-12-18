@@ -16,7 +16,7 @@
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 [![Dependencies: stdlib only](https://img.shields.io/badge/dependencies-stdlib%20only-brightgreen.svg)](#why-paper-research)
 [![Agent Skills Standard](https://img.shields.io/badge/Agent%20Skills-SKILL.md-8A2BE2.svg)](#multi-ide-installation)
-[![Tests: 57 Offline Passing](https://img.shields.io/badge/tests-57%20offline%20passing-success.svg)](#testing--verification)
+[![Tests: 74 Offline Passing](https://img.shields.io/badge/tests-74%20offline%20passing-success.svg)](#testing--verification)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](./LICENSE)
 
 [Quickstart](#just-talk-naturally) · [Multi-IDE Install](#multi-ide-installation) · [Comparison](#why-paper-research) · [Benchmarks](#benchmarks) · [Architecture](#architecture) · [CLI Reference](#advanced-cli-reference)
@@ -68,12 +68,13 @@ Everything stays organized inside a single `paper-research/` folder in your acti
     ├── literature_matrix.md   # 13-col matrix with Rank / Quartile
     ├── references.bib         # Deduplicated, LaTeX-escaped BibTeX (canonical English)
     ├── papers.ris             # Optional Zotero / Mendeley RIS export
+    ├── prisma_summary.md      # Optional PRISMA 2020 summary table & ASCII flow (--export-prisma)
     ├── novelty_report.md      # Single in-place novelty & research gap report (no sprawl)
     ├── research_log.md        # Reproducible search history (timestamp, query, filters, counts)
     ├── fulltext/              # Clean arXiv HTML5 full-text Markdown (pure stdlib)
     ├── pdfs/                  # Downloaded Open Access PDFs (<cite_key>.pdf)
     ├── drafts/                # Created ONLY when you explicitly ask to draft a section
-    └── .cache/                # Full-abstract JSON + same-day query cache
+    └── .cache/                # Full-abstract JSON, PRISMA screening_stats.json & query cache
 ```
 
 ---
@@ -87,13 +88,14 @@ Most open-source academic research tools either break on heavy Python/Node depen
 | **Zero external dependencies (Python stdlib)** | **Yes** | No (`pip`/LLM stack) | No (MCP runtime) | Partial | Web app |
 | **No paid API keys required** | **Yes** | Needs LLM API | Mostly | Partial | Subscription |
 | **Multi-IDE `SKILL.md` standard** | **Yes** | No | MCP only | **Yes** | No |
-| **Real multi-source APIs (arXiv + OpenAlex + Crossref)** | **Yes** | Semantic Scholar / local | **Yes** | Partial | Web search |
+| **Real multi-source APIs (arXiv + OpenAlex + Crossref + OpenReview + Europe PMC)** | **Yes** | Semantic Scholar / local | **Yes** | Partial | Web search |
 | **Backward + forward citation snowballing** | **Yes (OpenAlex)** | No | No | Partial | No |
 | **Zero-dep full-text extraction (arXiv HTML5 -> MD)** | **Yes** | PDF libs | PDF libs | External tools | Web snippet |
 | **Preprint -> published auto-upgrade + idempotent `.bib`** | **Yes** | No | No | No | No |
-| **Mechanical draft citation audit + `abstract-only` warning** | **Yes** | Built-in RAG | No | Partial | No |
+| **Mechanical draft citation audit + `[RETRACTED]` & scope checks** | **Yes** | Built-in RAG | No | Partial | No |
+| **PRISMA 2020 screening telemetry & flow export** | **Yes** | No | No | Partial | No |
 | **Auto `vi` / `en` adaptation (canonical `.bib`/`.ris`)** | **Yes** | Prompt only | No | No | Prompt only |
-| **100% offline deterministic unit test suite** | **Yes (56 tests)** | Partial | Partial | Varies | N/A |
+| **100% offline deterministic unit test suite** | **Yes (74 tests)** | Partial | Partial | Varies | N/A |
 
 ---
 
@@ -103,13 +105,13 @@ Measured locally on **Windows 11 · Python 3.15.2 · 100% stdlib** (live query: 
 
 | Metric | Measured Result | Why It Matters |
 | :--- | :---: | :--- |
-| **`SKILL.md` context footprint** | **73 lines** | Progressive disclosure keeps agent startup cheap; `references/` load only on demand. |
+| **`SKILL.md` context footprint** | **75 lines** | Progressive disclosure keeps agent startup cheap; `references/` load only on demand. |
 | **Stdout vs. JSON token reduction** | **622 tok vs. 7,383 tok (-91.6%)** | Prints 1 line/paper to stdout while preserving 100% full abstracts in `.cache/` for scripts. |
 | **Cold 3-source live search** (arXiv + OpenAlex + Crossref) | **4.69 s** | Resilient retry/backoff + per-source fault isolation with zero paid keys. |
 | **Warm same-day cache hit** | **0.198 s (23.7× faster)** | Eliminates redundant API calls and rate-limit errors during iterative exploration. |
 | **Dedupe + BibTeX + 13-col Matrix + IEEE + RIS** | **0.186 s** | Incremental merges preserve manual notes, `cite_key`s, and verified venue rank data. |
 | **arXiv HTML5 full-text extraction (`--fetch-fulltext`)** | **26–49 KB clean MD/paper** | Real sections & LaTeX `<math alttext>` extracted with Python's `html.parser` — no `pypdf`. |
-| **Offline unit test suite (`unittest`)** | **57/57 pass** | Deterministic XML/JSON fixtures; runs identically in CI on Linux, Windows & macOS. |
+| **Offline unit test suite (`unittest`)** | **74/74 pass** | Deterministic XML/JSON fixtures; runs identically in CI on Linux, Windows & macOS. |
 
 ---
 
@@ -146,6 +148,16 @@ Measured locally on **Windows 11 · Python 3.15.2 · 100% stdlib** (live query: 
   ```cmd
   git clone https://github.com/justluan1/paper-research.git "%USERPROFILE%\.gemini\config\skills\paper-research"
   ```
+
+#### Option 3 — `npx skills` CLI *(Node.js Ecosystem)*
+
+If you already use the cross-agent `skills` CLI, `paper-research` is also directly compatible:
+
+```bash
+npx skills add justluan1/paper-research
+```
+
+*(Prefer **Option 1** if you want a 100% zero-Node, zero-dependency installation.)*
 
 #### Updating
 
@@ -245,34 +257,40 @@ Everything runs keyless out of the box. For heavy survey runs, you may optionall
 
 ```mermaid
 flowchart LR
-    U["Natural Prompt (/paper-research)"] --> A["Agent Reasoning (SKILL.md · 73 lines)"]
+    U["Natural Prompt (/paper-research)"] --> A["Agent Reasoning (SKILL.md · 75 lines)"]
     A -->|"1. Silent query & filter inference"| S["scripts/search_papers.py"]
     S -->|"Atom XML"| ARX["arXiv API"]
-    S -->|"REST JSON + snowball"| OAX["OpenAlex API"]
-    S -->|"REST JSON + polite UA"| CRF["Crossref API"]
-    ARX & OAX & CRF -->|"Same-day cache + full abstracts"| RAW["paper-research/.cache/search_results.json"]
+    S -->|"REST JSON + snowball + retractions"| OAX["OpenAlex API"]
+    S -->|"REST JSON + retractions"| CRF["Crossref API"]
+    S -->|"Optional: --source openreview"| ORV["OpenReview API v2"]
+    S -->|"Optional: --source epmc (core)"| EPMC["Europe PMC API"]
+    ARX & OAX & CRF & ORV & EPMC -->|"Cache + abstracts + screening_stats"| RAW["paper-research/.cache/"]
     S -->|"--fetch-fulltext (arXiv HTML5)"| FT["paper-research/fulltext/<key>.md"]
     S -->|"--fetch-pdf (OA fallback)"| PDF["paper-research/pdfs/<key>.pdf"]
     S -->|"Auto append"| LOG["paper-research/research_log.md"]
     RAW --> B["scripts/build_bib.py"]
-    B -->|"Dedupe + Preprint->Published + Escape"| BIB["paper-research/references.bib"]
+    B -->|"Dedupe + Preprint->Published + % [RETRACTED]"| BIB["paper-research/references.bib"]
     B -->|"--export-ris"| RIS["paper-research/papers.ris"]
-    B -->|"13-col + Rank/Quartile + Source Scope + References"| MAT["paper-research/literature_matrix.md"]
+    B -->|"--export-prisma"| PRI["paper-research/prisma_summary.md"]
+    B -->|"13-col + Rank + Scope + [RETRACTED]"| MAT["paper-research/literature_matrix.md"]
     BIB & MAT --> A
     A -->|"2. In-place Novelty Report"| NOV["paper-research/novelty_report.md"]
-    A -->|"3. On-demand Drafting"| DRF["paper-research/drafts/*.tex / *.md"]
-    DRF -->|"4. --verify-draft & --check-links"| B
+    A -->|"3. On-demand Drafting & Review (reviewer_rubric.md)"| DRF["paper-research/drafts/*.tex / *.md"]
+    DRF -->|"4. --verify-draft, --prune-bib & --check-links"| B
 ```
 
 ### Two-Layer Anti-Hallucination Design
 
-1. **Policy & Provenance Layer (`SKILL.md` + `references/paper_outline.md`):**
+1. **Policy & Provenance Layer (`SKILL.md` + `references/paper_outline.md` + `references/reviewer_rubric.md`):**
    - Closed-world citation rule: every `\cite{...}` or `[@key]` must exist in `paper-research/references.bib`.
+   - Retracted-paper hygiene: OpenAlex (`is_retracted`), Crossref (`updated-by`, `relation.is-retracted-by`, `update-to` — ignoring normal errata/corrections), and Europe PMC (`pubTypeList`) flag retracted works with `[RETRACTED]` in stdout/matrix and `% [RETRACTED]` in `references.bib`.
    - Strict `Source Scope`: `abstract-only` by default, `pdf-ready` after PDF download, and `full-text` after arXiv HTML5 extraction or confirmed reading.
-   - Venue ranks use the embedded CORE 2023 list and explicit OpenAlex percentiles only; unavailable/unverified values and arXiv preprints are `None`.
+   - Venue ranks use the embedded CORE 2023 list and explicit OpenAlex percentiles only; unavailable/unverified values, arXiv preprints, and withdrawn/submitted OpenReview drafts are `None`.
    - Citation formatting supports IEEE (default), APA, and ACM; missing metadata is omitted, never guessed.
+   - On-demand peer-review & rebuttal checklist (`references/reviewer_rubric.md`) enforces evidence-locked critiques without fabricated review scores or metrics.
 2. **Mechanical Verification Layer (`scripts/build_bib.py`):**
-   - `--verify-draft` audits LaTeX/Pandoc citations and warns on unread scopes; `--prune-bib <draft>` writes only cited records to `references_submission.bib`.
+   - `--verify-draft` audits LaTeX/Pandoc citations, warns on unread scopes, and **fails (exit code `1`)** on missing keys or `[RETRACTED]` citations (checked in both `references.bib` and `.cache/search_results.json`); `--prune-bib <draft>` writes only cited records to `references_submission.bib`.
+   - `--export-prisma` writes reproducible PRISMA 2020 screening counts and an ASCII flow diagram to `paper-research/prisma_summary.md`.
    - `--check-links` probes DOI/URL reachability via HTTP `HEAD` (with 1-byte `GET` fallback on `HTTP 405`).
 
 ---
@@ -302,22 +320,32 @@ python "scripts/search_papers.py" `
   --tag "rag-snowball" `
   --append
 
-# 3. Optional Open Access PDF fallback & bypassing same-day cache
+# 3. Query ML conferences on OpenReview or biomedical papers on Europe PMC (+ optional retraction filter)
+python "scripts/search_papers.py" `
+  --query "citation verification" `
+  --source arxiv,openalex,openreview `
+  --exclude-retracted --append
+
+python "scripts/search_papers.py" `
+  --query "clinical LLM hallucination" `
+  --source epmc --year-from 2023 --append
+
+# 4. Optional Open Access PDF fallback & cache controls
 python "scripts/search_papers.py" `
   --query "citation hallucination detection" `
   --fetch-pdf --cache-ttl 7 --append
 
-# 4. Diagnose API connectivity or clear local query caches
+# 5. Diagnose connectivity across all 5 free sources or clear local caches
 python "scripts/search_papers.py" --doctor
 python "scripts/search_papers.py" --clear-cache
 
-# 5. Dedupe, update matrix style (--style ieee|apa|acm) & export Zotero RIS
-python "scripts/build_bib.py" --lang en --style apa --export-ris
+# 6. Dedupe, update matrix (--style ieee|apa|acm), export RIS & PRISMA 2020 summary
+python "scripts/build_bib.py" --lang en --style apa --export-ris --export-prisma
 
-# 6. Check DOI/URL link reachability across paper-research/references.bib
+# 7. Check DOI/URL link reachability across paper-research/references.bib
 python "scripts/build_bib.py" --check-links
 
-# 7. Audit a LaTeX or Markdown draft, or prune the submission bibliography
+# 8. Audit a LaTeX/Markdown draft (blocks missing or [RETRACTED] keys) or prune submission .bib
 python "scripts/build_bib.py" --verify-draft "paper-research/drafts/related_work.tex"
 python "scripts/build_bib.py" --prune-bib "paper-research/drafts/related_work.tex"
 ```
@@ -328,7 +356,7 @@ python "scripts/build_bib.py" --prune-bib "paper-research/drafts/related_work.te
 
 ## Testing & Verification
 
-All 57 unit tests run **100% offline** using realistic XML/JSON fixtures and are verified via GitHub Actions across **Ubuntu 22.04, Windows, and macOS** on Python **3.10, 3.12, and 3.13** ([.github/workflows/test.yml](./.github/workflows/test.yml)):
+All 74 unit tests run **100% offline** using realistic XML/JSON fixtures and are verified via GitHub Actions across **Ubuntu 22.04, Windows, and macOS** on Python **3.10, 3.12, and 3.13** ([.github/workflows/test.yml](./.github/workflows/test.yml)):
 
 ```bash
 python -m unittest discover -s tests -v
@@ -338,9 +366,10 @@ python -m unittest discover -s tests -v
 
 ```text
 paper-research/
-├── SKILL.md                          # Lean 72-line Agent Skill manifest (Antigravity / Claude / Codex / Cursor)
+├── SKILL.md                          # Lean 75-line Agent Skill manifest (Antigravity / Claude / Codex / Cursor)
 ├── README.md                         # English documentation (default)
 ├── README.vi.md                      # Vietnamese documentation (Tiếng Việt)
+├── CITATION.cff                      # CFF 1.2.0 metadata for GitHub "Cite this repository"
 ├── CHANGELOG.md                      # Version history
 ├── CONTRIBUTING.md                   # Zero-dependency and offline-test requirements
 ├── install.ps1                       # One-line Windows PowerShell installer
@@ -351,16 +380,17 @@ paper-research/
 ├── .github/ISSUE_TEMPLATE/            # Bug report and feature request forms
 ├── scripts/
 │   ├── _common.py                    # Shared normalization, User-Agent & canonical cite_key engine
-│   ├── search_papers.py              # Retrieval, BM25, snowball, cache controls, diagnostics, PDFs/fulltext
+│   ├── search_papers.py              # 5-source retrieval, retractions, BM25, snowball, PRISMA telemetry, PDF/fulltext
 │   ├── _venue_rank.py                # Conservative OpenAlex quartile and CORE ranking lookup
-│   └── build_bib.py                  # BibTeX/RIS, 13-column matrix, styles, prune and draft audit
+│   └── build_bib.py                  # BibTeX/RIS, 13-col matrix, PRISMA 2020 export, styles, prune & draft audit
 ├── references/
 │   ├── benchmark_insights.md         # Architectural distillation from 55+ open-source research repos
-│   └── paper_outline.md              # Novelty report template, academic outline & pre-submission checklist
+│   ├── paper_outline.md              # Novelty report template, academic outline & pre-submission checklist
+│   └── reviewer_rubric.md            # On-demand peer-review ("Reviewer 2") & rebuttal checklist
 └── tests/
-    ├── fixtures/                     # Offline arXiv XML, OpenAlex JSON & Crossref JSON samples
-    ├── test_search_papers.py         # Parser, filter, snowball, cache, HTML5 fulltext, PDF & CLI tests
-    └── test_build_bib.py             # Dedupe, styles, pruning, links, matrix and draft audit tests
+    ├── fixtures/                     # Offline arXiv, OpenAlex, Crossref, OpenReview & Europe PMC fixtures
+    ├── test_search_papers.py         # Parser, retraction, OpenReview/EPMC, filter, snowball, cache & telemetry tests
+    └── test_build_bib.py             # Dedupe, % [RETRACTED], PRISMA 2020, styles, pruning, links & draft audit tests
 ```
 
 ---
@@ -373,6 +403,8 @@ paper-research/
 
 ---
 
-## License
+## Citation & License
+
+If you use `paper-research` in an academic project or systematic review, use GitHub's **"Cite this repository"** button powered by [CITATION.cff](./CITATION.cff).
 
 Released under the [MIT License](./LICENSE).

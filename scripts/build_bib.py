@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
@@ -73,6 +74,10 @@ DEFAULT_PLACEHOLDER = DEFAULT_PLACEHOLDER_EN
 VALID_SOURCE_SCOPES = {"full-text", "pdf-ready", "abstract-only"}
 DEFAULT_SOURCE_SCOPE = "abstract-only"
 VALID_LANGS = ("auto", "vi", "en")
+SCREENING_STATS_FILE = "screening_stats.json"
+PRISMA_SUMMARY_FILE = "prisma_summary.md"
+RESEARCH_LOG_FILE = "research_log.md"
+RETRACTED_COMMENT_RE = re.compile(r"^%\s*\[RETRACTED\](?:\s+(.*))?$", re.IGNORECASE)
 
 VIETNAMESE_DIACRITIC_RE = re.compile(
     r"[ăâđêôơưĂÂĐÊÔƠƯàáạảãằắặẳẵầấậẩẫèéẹẻẽềếệểễìíịỉĩ"
@@ -116,6 +121,8 @@ class BibEntry:
     source_scope: str = DEFAULT_SOURCE_SCOPE
     tag: str = ""
     local_pdf: str = ""
+    retracted: bool = False
+    retraction_reason: str | None = None
     extra_fields: dict[str, str] = field(default_factory=dict)
 
 
@@ -234,6 +241,8 @@ def merge_entries(primary: BibEntry, incoming: BibEntry) -> BibEntry:
         ),
         tag=_merge_tags(primary.tag, incoming.tag),
         local_pdf=primary.local_pdf or incoming.local_pdf,
+        retracted=bool(primary.retracted or incoming.retracted),
+        retraction_reason=primary.retraction_reason or incoming.retraction_reason,
         extra_fields={**incoming.extra_fields, **primary.extra_fields},
     )
 
@@ -390,6 +399,7 @@ def parse_bibtex_text(text: str) -> list[BibEntry]:
         at_idx = text.find("@", pos)
         if at_idx == -1:
             break
+        preceding = text[pos:at_idx]
         open_idx = text.find("{", at_idx)
         if open_idx == -1:
             break
@@ -397,6 +407,23 @@ def parse_bibtex_text(text: str) -> list[BibEntry]:
         if entry_type in {"comment", "preamble", "string"} or not entry_type.isalpha():
             pos = open_idx + 1
             continue
+
+        retracted = False
+        retraction_reason: str | None = None
+        if preceding:
+            pre_lines = preceding.splitlines()
+            if pre_lines and not preceding.endswith(("\n", "\r")) and not pre_lines[-1].strip():
+                pre_lines = pre_lines[:-1]
+            for raw_pre in reversed(pre_lines):
+                stripped = raw_pre.strip()
+                if not stripped or not stripped.startswith("%"):
+                    break
+                match = RETRACTED_COMMENT_RE.match(stripped)
+                if match:
+                    retracted = True
+                    reason_text = normalize_whitespace(match.group(1) or "")
+                    retraction_reason = reason_text or None
+                    break
 
         depth = 0
         end_idx = open_idx
@@ -470,6 +497,8 @@ def parse_bibtex_text(text: str) -> list[BibEntry]:
                 primary_category=primary_class,
                 url=url,
                 source="existing_bib",
+                retracted=retracted,
+                retraction_reason=retraction_reason,
                 extra_fields=fields,
             )
         )
@@ -533,7 +562,11 @@ def _parse_bibtex_fields(fields_str: str) -> dict[str, str]:
 
 def format_bibtex_entry(entry: BibEntry) -> str:
     """Render a single BibEntry as a clean, valid BibTeX block."""
-    lines: list[str] = [f"@{entry.entry_type}{{{entry.cite_key},"]
+    lines: list[str] = []
+    if entry.retracted:
+        reason = normalize_whitespace(entry.retraction_reason or "")
+        lines.append(f"% [RETRACTED] {reason}" if reason else "% [RETRACTED]")
+    lines.append(f"@{entry.entry_type}{{{entry.cite_key},")
     fields: list[tuple[str, str]] = []
 
     if entry.title:
@@ -952,9 +985,14 @@ def render_literature_matrix(
             rank_value = entry.extra_fields["rank_quartile"]
         else:
             rank_value = rank_venue(entry.venue)
+        raw_title = entry.title or "Untitled"
+        if entry.retracted and not raw_title.upper().startswith("[RETRACTED]"):
+            display_title = f"[RETRACTED] {raw_title}"
+        else:
+            display_title = raw_title
         row = [
             f"`{entry.cite_key}`",
-            _escape_md_cell(entry.title or "Untitled"),
+            _escape_md_cell(display_title),
             _escape_md_cell(_format_authors_short(entry.authors)),
             str(entry.year) if entry.year else "n.d.",
             _escape_md_cell(entry.venue or "-"),
@@ -1010,6 +1048,12 @@ def load_papers_from_json(path: Path) -> list[BibEntry]:
                 source_scope=_normalize_source_scope(str(item.get("source_scope") or "")),
                 tag=_merge_tags(str(item.get("tag") or "")),
                 local_pdf=normalize_whitespace(str(item.get("local_pdf") or "")),
+                retracted=bool(item.get("retracted")),
+                retraction_reason=(
+                    normalize_whitespace(str(item.get("retraction_reason"))) or None
+                    if item.get("retraction_reason")
+                    else None
+                ),
                 extra_fields={
                     key: str(item.get(key) or "")
                     for key in ("rank_quartile", "issn")
@@ -1106,16 +1150,76 @@ def verify_draft_citations(draft_path: Path, bib_path: Path) -> tuple[list[str],
     return verified, missing
 
 
+def _collect_retracted_bib_keys(
+    bib_entries: list[BibEntry],
+    cache_results_path: Path | None = None,
+) -> set[str]:
+    """Identify retracted cite_keys from references.bib (% [RETRACTED]) and .cache/search_results.json."""
+    retracted_keys = {e.cite_key for e in bib_entries if e.cite_key and e.retracted}
+
+    if cache_results_path is None or not cache_results_path.exists():
+        return retracted_keys
+
+    try:
+        payload = json.loads(cache_results_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return retracted_keys
+
+    raw_papers = payload.get("papers") if isinstance(payload, dict) else payload
+    if not isinstance(raw_papers, list):
+        return retracted_keys
+
+    retracted_dois: set[str] = set()
+    retracted_arxivs: set[str] = set()
+    retracted_titles: set[str] = set()
+    retracted_explicit_keys: set[str] = set()
+    for item in raw_papers:
+        if not isinstance(item, dict) or not item.get("retracted"):
+            continue
+        doi = normalize_doi(str(item.get("doi") or ""))
+        if doi:
+            retracted_dois.add(doi)
+        arxiv_id = normalize_arxiv_id(str(item.get("arxiv_id") or ""))
+        if arxiv_id:
+            retracted_arxivs.add(arxiv_id)
+        norm_title = normalize_title(str(item.get("title") or ""))
+        if norm_title and len(norm_title) >= 8:
+            retracted_titles.add(norm_title)
+        explicit_key = normalize_whitespace(str(item.get("cite_key") or ""))
+        if explicit_key:
+            retracted_explicit_keys.add(explicit_key)
+
+    for entry in bib_entries:
+        if not entry.cite_key or entry.cite_key in retracted_keys:
+            continue
+        if (
+            entry.cite_key in retracted_explicit_keys
+            or (entry.doi and entry.doi in retracted_dois)
+            or (entry.arxiv_id and entry.arxiv_id in retracted_arxivs)
+            or (entry.title and normalize_title(entry.title) in retracted_titles)
+        ):
+            retracted_keys.add(entry.cite_key)
+
+    return retracted_keys
+
+
 def audit_draft_citations(
     draft_path: Path,
     bib_path: Path,
     matrix_path: Path | None = None,
+    cache_results_path: Path | None = None,
 ) -> dict[str, list[str]]:
-    """Verify draft citations and surface abstract-only and unused-entry warnings."""
+    """Verify draft citations and surface retracted, unread-scope, and unused-entry findings."""
     verified, missing = verify_draft_citations(draft_path, bib_path)
     bib_entries = parse_bibtex_text(bib_path.read_text(encoding="utf-8"))
     cited_set = set(verified)
     unused_bib_keys = [e.cite_key for e in bib_entries if e.cite_key and e.cite_key not in cited_set]
+
+    resolved_cache_path = cache_results_path
+    if resolved_cache_path is None:
+        resolved_cache_path = bib_path.parent / CACHE_SUBDIR / "search_results.json"
+    retracted_keys = _collect_retracted_bib_keys(bib_entries, cache_results_path=resolved_cache_path)
+    retracted_cited = [key for key in verified if key in retracted_keys]
 
     abstract_only_cited: list[str] = []
     pdf_ready_cited: list[str] = []
@@ -1131,6 +1235,7 @@ def audit_draft_citations(
     return {
         "verified": verified,
         "missing": missing,
+        "retracted_cited": retracted_cited,
         "abstract_only_cited": abstract_only_cited,
         "pdf_ready_cited": pdf_ready_cited,
         "unused_bib_keys": unused_bib_keys,
@@ -1210,6 +1315,380 @@ def check_bib_links(
     }
 
 
+def _effective_entry_scope(
+    entry: BibEntry,
+    existing_notes: dict[str, tuple[str, str, str, str, str]],
+) -> str:
+    """Resolve effective 3-tier Source Scope honoring manual upgrades."""
+    prev = existing_notes.get(entry.cite_key)
+    scopes = (prev[0], entry.source_scope) if prev is not None else (entry.source_scope,)
+    if "full-text" in scopes:
+        return "full-text"
+    if "pdf-ready" in scopes:
+        return "pdf-ready"
+    return DEFAULT_SOURCE_SCOPE
+
+
+def update_screening_build_summary(
+    out_dir: Path,
+    merged_entries: list[BibEntry],
+    existing_notes: dict[str, tuple[str, str, str, str, str]],
+    records_assessed: int,
+    duplicates_removed: int,
+    preexisting_entries: int = 0,
+    now_dt: datetime | None = None,
+) -> Path:
+    """Update build-stage PRISMA counts inside <out-dir>/.cache/screening_stats.json."""
+    cache_dir = out_dir / CACHE_SUBDIR
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    target = cache_dir / SCREENING_STATS_FILE
+    now = now_dt or datetime.now(timezone.utc)
+
+    payload: dict[str, Any] = {}
+    if target.exists():
+        try:
+            loaded = json.loads(target.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                payload = loaded
+        except (json.JSONDecodeError, OSError):
+            payload = {}
+
+    scope_counts = {"full-text": 0, "pdf-ready": 0, "abstract-only": 0}
+    retracted_flagged = 0
+    for entry in merged_entries:
+        scope = _effective_entry_scope(entry, existing_notes)
+        scope_counts[scope] = scope_counts.get(scope, 0) + 1
+        if entry.retracted:
+            retracted_flagged += 1
+
+    payload["updated_at"] = now.isoformat()
+    payload["build_summary"] = {
+        "records_assessed": int(records_assessed),
+        "preexisting_entries": int(preexisting_entries),
+        "duplicates_removed": int(duplicates_removed),
+        "retracted_flagged": int(retracted_flagged),
+        "included_total": len(merged_entries),
+        "included_by_scope": scope_counts,
+    }
+    _write_text(target, json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
+    return target
+
+
+def _parse_research_log_fallback(log_path: Path) -> dict[str, Any]:
+    """Reconstruct approximate PRISMA identification counts from research_log.md when JSON stats are absent."""
+    identified_by_source: dict[str, int] = {}
+    retained_after_search = 0
+    run_count = 0
+
+    if not log_path.exists():
+        return {
+            "identified_by_source": identified_by_source,
+            "retained_after_search": 0,
+            "run_count": 0,
+        }
+
+    for raw_line in log_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line.startswith("|") or not line.endswith("|"):
+            continue
+        cells = [c.strip() for c in re.split(r"(?<!\\)\|", line[1:-1])]
+        if len(cells) < 6:
+            continue
+        first_low = cells[0].lower()
+        if first_low.startswith("timestamp") or set(cells[0]) <= {"-", ":", " "}:
+            continue
+        run_count += 1
+        sources_cell = re.sub(r"\s*\(cache\)\s*$", "", cells[4], flags=re.IGNORECASE)
+        for token in sources_cell.split(","):
+            part = token.strip()
+            if ":" not in part:
+                continue
+            src_name, count_raw = part.split(":", 1)
+            src_name = src_name.strip()
+            count_raw = count_raw.strip()
+            if src_name and count_raw.isdigit():
+                identified_by_source[src_name] = identified_by_source.get(src_name, 0) + int(count_raw)
+        if cells[5].isdigit():
+            retained_after_search += int(cells[5])
+
+    return {
+        "identified_by_source": identified_by_source,
+        "retained_after_search": retained_after_search,
+        "run_count": run_count,
+    }
+
+
+def collect_prisma_stats(
+    out_dir: Path,
+    bib_path: Path | None = None,
+    matrix_path: Path | None = None,
+) -> dict[str, Any]:
+    """Collect structured PRISMA 2020 telemetry from .cache/screening_stats.json (or research_log.md fallback)."""
+    resolved_bib = bib_path or (out_dir / "references.bib")
+    resolved_matrix = matrix_path or (out_dir / "literature_matrix.md")
+    stats_path = out_dir / CACHE_SUBDIR / SCREENING_STATS_FILE
+    cache_results_path = out_dir / CACHE_SUBDIR / "search_results.json"
+    log_path = out_dir / RESEARCH_LOG_FILE
+
+    telemetry_source = ".cache/screening_stats.json"
+    identified_by_source: dict[str, int] = {}
+    excluded_by_year = 0
+    excluded_by_citations = 0
+    excluded_by_retraction = 0
+    excluded_by_limit = 0
+    duplicates_in_search = 0
+    duplicates_in_bib = 0
+    retained_after_search = 0
+    preexisting_entries = 0
+    run_count = 0
+    updated_at = datetime.now(timezone.utc).isoformat()
+    build_summary: dict[str, Any] = {}
+
+    loaded_stats: dict[str, Any] | None = None
+    if stats_path.exists():
+        try:
+            parsed = json.loads(stats_path.read_text(encoding="utf-8"))
+            if isinstance(parsed, dict):
+                loaded_stats = parsed
+        except (json.JSONDecodeError, OSError):
+            loaded_stats = None
+
+    if loaded_stats is not None:
+        updated_at = str(loaded_stats.get("updated_at") or updated_at)
+        runs = loaded_stats.get("runs") if isinstance(loaded_stats.get("runs"), list) else []
+        run_count = len(runs)
+        totals = loaded_stats.get("screening_totals") if isinstance(loaded_stats.get("screening_totals"), dict) else {}
+        identified_by_source = {
+            str(k): int(v) for k, v in (totals.get("identified_by_source") or {}).items()
+        }
+        excluded_by_year = int(totals.get("excluded_by_year", 0))
+        excluded_by_citations = int(totals.get("excluded_by_citations", 0))
+        excluded_by_retraction = int(totals.get("excluded_by_retraction", 0))
+        excluded_by_limit = int(totals.get("excluded_by_limit", 0))
+        duplicates_in_search = int(totals.get("duplicates_removed_in_search", 0))
+        retained_after_search = int(totals.get("retained_after_search", 0))
+        if isinstance(loaded_stats.get("build_summary"), dict):
+            build_summary = loaded_stats["build_summary"]
+            duplicates_in_bib = int(build_summary.get("duplicates_removed", 0))
+            preexisting_entries = int(build_summary.get("preexisting_entries", 0))
+    elif log_path.exists():
+        telemetry_source = "research_log.md (fallback)"
+        fallback = _parse_research_log_fallback(log_path)
+        identified_by_source = fallback["identified_by_source"]
+        retained_after_search = fallback["retained_after_search"]
+        run_count = fallback["run_count"]
+    else:
+        telemetry_source = "bibliography/cache (fallback)"
+
+    # Enrich identification from search_results.json if still empty.
+    if not identified_by_source and cache_results_path.exists():
+        try:
+            cache_payload = json.loads(cache_results_path.read_text(encoding="utf-8"))
+            if isinstance(cache_payload, dict):
+                papers = cache_payload.get("papers") if isinstance(cache_payload.get("papers"), list) else []
+                for p in papers:
+                    if isinstance(p, dict):
+                        src = str(p.get("source") or "unknown")
+                        identified_by_source[src] = identified_by_source.get(src, 0) + 1
+                retained_after_search = len(papers)
+        except (json.JSONDecodeError, OSError):
+            pass
+
+    # Live scope and retraction counts from references.bib + literature_matrix.md.
+    included_by_scope = {"full-text": 0, "pdf-ready": 0, "abstract-only": 0}
+    retracted_flagged = 0
+    included_total = 0
+
+    if resolved_bib.exists():
+        bib_entries = parse_bibtex_text(resolved_bib.read_text(encoding="utf-8"))
+        matrix_notes = parse_existing_matrix_notes(resolved_matrix)
+        retracted_keys = _collect_retracted_bib_keys(bib_entries, cache_results_path=cache_results_path)
+        included_total = len(bib_entries)
+        for entry in bib_entries:
+            scope = _effective_entry_scope(entry, matrix_notes)
+            included_by_scope[scope] = included_by_scope.get(scope, 0) + 1
+            if entry.cite_key in retracted_keys or entry.retracted:
+                retracted_flagged += 1
+        if telemetry_source != ".cache/screening_stats.json" and retained_after_search >= included_total:
+            duplicates_in_bib = max(retained_after_search - included_total, 0)
+    elif build_summary:
+        included_total = int(build_summary.get("included_total", 0))
+        retracted_flagged = int(build_summary.get("retracted_flagged", 0))
+        raw_scopes = build_summary.get("included_by_scope") or {}
+        for scope_key in ("full-text", "pdf-ready", "abstract-only"):
+            included_by_scope[scope_key] = int(raw_scopes.get(scope_key, 0))
+    elif cache_results_path.exists():
+        try:
+            cache_payload = json.loads(cache_results_path.read_text(encoding="utf-8"))
+            papers = cache_payload.get("papers") if isinstance(cache_payload, dict) else []
+            if isinstance(papers, list):
+                included_total = len(papers)
+                for p in papers:
+                    if isinstance(p, dict):
+                        scope = _normalize_source_scope(str(p.get("source_scope") or ""))
+                        included_by_scope[scope] = included_by_scope.get(scope, 0) + 1
+                        if p.get("retracted"):
+                            retracted_flagged += 1
+        except (json.JSONDecodeError, OSError):
+            pass
+
+    total_identified = sum(identified_by_source.values())
+    if total_identified == 0 and included_total > 0:
+        total_identified = included_total
+    duplicates_removed = duplicates_in_search + duplicates_in_bib
+    total_excluded = (
+        excluded_by_year
+        + excluded_by_citations
+        + excluded_by_retraction
+        + excluded_by_limit
+    )
+    records_screened = max(total_identified - duplicates_removed, 0)
+
+    return {
+        "telemetry_source": telemetry_source,
+        "updated_at": updated_at,
+        "run_count": run_count,
+        "identified_by_source": identified_by_source,
+        "total_identified": total_identified,
+        "duplicates_removed": duplicates_removed,
+        "records_screened": records_screened,
+        "excluded_by_year": excluded_by_year,
+        "excluded_by_citations": excluded_by_citations,
+        "excluded_by_retraction": excluded_by_retraction,
+        "excluded_by_limit": excluded_by_limit,
+        "total_excluded": total_excluded,
+        "preexisting_entries": preexisting_entries,
+        "retracted_flagged": retracted_flagged,
+        "included_total": included_total,
+        "included_by_scope": included_by_scope,
+    }
+
+
+def render_prisma_summary(stats: dict[str, Any], lang: str = "en") -> str:
+    """Render a publication-ready PRISMA 2020 summary table and ASCII flow diagram."""
+    is_vi = lang == "vi"
+    by_source: dict[str, int] = stats.get("identified_by_source") or {}
+    source_breakdown = (
+        ", ".join(f"{src}: {cnt}" for src, cnt in sorted(by_source.items()))
+        if by_source
+        else ("Chưa có dữ liệu nguồn" if is_vi else "No database counts recorded")
+    )
+    scopes: dict[str, int] = stats.get("included_by_scope") or {}
+    ft_cnt = int(scopes.get("full-text", 0))
+    pdf_cnt = int(scopes.get("pdf-ready", 0))
+    abs_cnt = int(scopes.get("abstract-only", 0))
+
+    total_id = int(stats.get("total_identified", 0))
+    dups = int(stats.get("duplicates_removed", 0))
+    screened = int(stats.get("records_screened", 0))
+    ex_year = int(stats.get("excluded_by_year", 0))
+    ex_cite = int(stats.get("excluded_by_citations", 0))
+    ex_ret = int(stats.get("excluded_by_retraction", 0))
+    ex_lim = int(stats.get("excluded_by_limit", 0))
+    total_ex = int(stats.get("total_excluded", 0))
+    included = int(stats.get("included_total", 0))
+    retracted_flagged = int(stats.get("retracted_flagged", 0))
+    preexisting = int(stats.get("preexisting_entries", 0))
+    telemetry_src = str(stats.get("telemetry_source") or ".cache/screening_stats.json")
+    updated_at = str(stats.get("updated_at") or "")
+
+    if is_vi:
+        heading = "# Tổng hợp Sàng lọc PRISMA 2020 (PRISMA 2020 Summary)"
+        meta_line = (
+            f"> **Nguồn thống kê:** `{telemetry_src}` · **Cập nhật (UTC):** `{updated_at}` · "
+            f"**Số lượt truy vấn:** `{stats.get('run_count', 0)}`"
+        )
+        table_lines = [
+            "| Giai đoạn PRISMA | Chỉ số | Số lượng | Chi tiết |",
+            "| :--- | :--- | :---: | :--- |",
+            f"| **Identification** | Bản ghi thu thập từ các cơ sở dữ liệu | {total_id} | {source_breakdown} |",
+            f"| **Identification** | Bản ghi trùng lặp đã loại bỏ | {dups} | Khử trùng lặp theo DOI / arXiv ID / tiêu đề chuẩn hóa |",
+            f"| **Screening** | Bản ghi đưa vào sàng lọc | {screened} | Sau khi loại bỏ bản ghi trùng lặp |",
+            f"| **Screening** | Loại theo bộ lọc năm (`--year-from`) | {ex_year} | Dưới mốc năm công bố yêu cầu |",
+            f"| **Screening** | Loại theo ngưỡng trích dẫn (`--min-citations`) | {ex_cite} | Dưới ngưỡng số trích dẫn tối thiểu |",
+            f"| **Screening** | Loại do bị rút bài (`--exclude-retracted`) | {ex_ret} | Bài đã rút hoặc thông báo rút bài |",
+            f"| **Screening** | Loại do giới hạn xếp hạng BM25 / `--limit` | {ex_lim} | Ngoài top giới hạn truy vấn |",
+            f"| **Included** | **Tổng tài liệu giữ lại trong thư mục** | **{included}** | `full-text`: {ft_cnt}, `pdf-ready`: {pdf_cnt}, `abstract-only`: {abs_cnt} |",
+        ]
+        if preexisting > 0:
+            table_lines.append(
+                f"| **Included** | Tài liệu kế thừa từ `references.bib` trước đó | +{preexisting} | Bảo toàn khi cập nhật cộng dồn |"
+            )
+        if retracted_flagged > 0:
+            table_lines.append(
+                f"| **Integrity** | Tài liệu giữ lại có gắn cờ `[RETRACTED]` | {retracted_flagged} | Bị chặn tự động bởi `--verify-draft` |"
+            )
+        diagram_heading = "## Sơ đồ Luồng PRISMA 2020 (ASCII)"
+    else:
+        heading = "# PRISMA 2020 Systematic Review Flow Summary"
+        meta_line = (
+            f"> **Telemetry Source:** `{telemetry_src}` · **Updated (UTC):** `{updated_at}` · "
+            f"**Search Runs:** `{stats.get('run_count', 0)}`"
+        )
+        table_lines = [
+            "| PRISMA Stage | Metric | Count | Details |",
+            "| :--- | :--- | :---: | :--- |",
+            f"| **Identification** | Records identified from databases | {total_id} | {source_breakdown} |",
+            f"| **Identification** | Duplicate records removed | {dups} | Deduplicated by DOI / arXiv ID / normalized title |",
+            f"| **Screening** | Records screened | {screened} | Records remaining after deduplication |",
+            f"| **Screening** | Excluded by publication year (`--year-from`) | {ex_year} | Earlier than configured year cutoff |",
+            f"| **Screening** | Excluded by citation count (`--min-citations`) | {ex_cite} | Below minimum citation threshold |",
+            f"| **Screening** | Excluded as retracted (`--exclude-retracted`) | {ex_ret} | Retracted works or retraction notices |",
+            f"| **Screening** | Excluded by relevance / limit (`--limit`) | {ex_lim} | Truncated beyond per-query BM25/limit cap |",
+            f"| **Included** | **Final studies included** | **{included}** | `full-text`: {ft_cnt}, `pdf-ready`: {pdf_cnt}, `abstract-only`: {abs_cnt} |",
+        ]
+        if preexisting > 0:
+            table_lines.append(
+                f"| **Included** | Pre-existing entries retained from `references.bib` | +{preexisting} | Preserved across incremental updates |"
+            )
+        if retracted_flagged > 0:
+            table_lines.append(
+                f"| **Integrity** | Included records flagged `[RETRACTED]` | {retracted_flagged} | Blocked automatically by `--verify-draft` |"
+            )
+        diagram_heading = "## PRISMA 2020 Flow Diagram (ASCII)"
+
+    db_lines = [f"  - {src}: n = {cnt}" for src, cnt in sorted(by_source.items())] or ["  - (none recorded)"]
+    ascii_lines = [
+        "```text",
+        "+------------------------------------------------------------------+",
+        f"| IDENTIFICATION: Records identified from databases (n = {total_id:<6})   |",
+        "+------------------------------------------------------------------+",
+        *db_lines,
+        "                                 |",
+        f"                                 +---> Duplicates removed (n = {dups})",
+        "                                 v",
+        "+------------------------------------------------------------------+",
+        f"| SCREENING: Records screened (n = {screened:<6})                         |",
+        "+------------------------------------------------------------------+",
+        "                                 |",
+        f"                                 +---> Records excluded (n = {total_ex})",
+        f"                                 |       - Year filter: {ex_year}",
+        f"                                 |       - Citation filter: {ex_cite}",
+        f"                                 |       - Retraction filter: {ex_ret}",
+        f"                                 |       - Relevance/Limit cap: {ex_lim}",
+        "                                 v",
+        "+------------------------------------------------------------------+",
+        f"| INCLUDED: Final studies included in review (n = {included:<6})          |",
+        f"|   full-text: {ft_cnt:<4} | pdf-ready: {pdf_cnt:<4} | abstract-only: {abs_cnt:<4}        |",
+        "+------------------------------------------------------------------+",
+        "```",
+    ]
+
+    lines = [
+        heading,
+        "",
+        meta_line,
+        "",
+        *table_lines,
+        "",
+        diagram_heading,
+        "",
+        *ascii_lines,
+        "",
+    ]
+    return "\n".join(lines)
+
+
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
@@ -1250,6 +1729,16 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--export-ris",
         action="store_true",
         help="Export Zotero-compatible RIS file (<out-dir>/papers.ris).",
+    )
+    parser.add_argument(
+        "--export-prisma",
+        action="store_true",
+        help="Export PRISMA 2020 summary table and ASCII flow diagram (<out-dir>/prisma_summary.md).",
+    )
+    parser.add_argument(
+        "--prisma-file",
+        default=PRISMA_SUMMARY_FILE,
+        help="PRISMA summary filename inside --out-dir when --export-prisma is set (default: prisma_summary.md).",
     )
     parser.add_argument(
         "--check-links",
@@ -1304,6 +1793,7 @@ def main(argv: list[str] | None = None) -> int:
     bib_path = out_dir / args.bib_file
     matrix_path = out_dir / args.matrix_file
     ris_path = out_dir / args.ris_file
+    prisma_path = out_dir / args.prisma_file
 
     if args.prune_bib:
         try:
@@ -1320,13 +1810,19 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.verify_draft:
         try:
-            audit = audit_draft_citations(Path(args.verify_draft), bib_path, matrix_path=matrix_path)
+            audit = audit_draft_citations(
+                Path(args.verify_draft),
+                bib_path,
+                matrix_path=matrix_path,
+                cache_results_path=out_dir / CACHE_SUBDIR / "search_results.json",
+            )
         except FileNotFoundError as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 2
 
         verified = audit["verified"]
         missing = audit["missing"]
+        retracted_cited = audit["retracted_cited"]
         abstract_only = audit["abstract_only_cited"]
         pdf_ready = audit["pdf_ready_cited"]
         unused = audit["unused_bib_keys"]
@@ -1336,8 +1832,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  - Total unique keys cited: {total}")
         print(f"  - Verified in references.bib: {len(verified)}")
         print(f"  - Missing / unverified: {len(missing)}")
+        print(f"  - Retracted cited: {len(retracted_cited)}")
         if missing:
             print("  - Missing keys: " + ", ".join(missing))
+        if retracted_cited:
+            print(
+                f"  - [CRITICAL WARNING] Cited RETRACTED paper(s) ({len(retracted_cited)}) "
+                "— remove or explicitly justify as retracted: "
+                + ", ".join(retracted_cited)
+            )
         if abstract_only:
             print(
                 f"  - [WARNING] Cited abstract-only papers ({len(abstract_only)}) "
@@ -1351,7 +1854,8 @@ def main(argv: list[str] | None = None) -> int:
             )
         if unused:
             print(f"  - [INFO] Unused entries in references.bib ({len(unused)}): " + ", ".join(unused))
-        if missing:
+        if missing or retracted_cited:
+            print("Status: FAIL (missing or retracted citations detected)")
             return 1
         print("Status: PASS (all citations verified)")
         return 0
@@ -1386,12 +1890,30 @@ def main(argv: list[str] | None = None) -> int:
     if bib_path.exists():
         existing_entries = parse_bibtex_text(bib_path.read_text(encoding="utf-8"))
 
-    # Allow standalone `--export-ris` directly from an existing references.bib.
+    # Allow standalone `--export-ris` and/or `--export-prisma` without re-reading search JSON.
     if not input_files:
+        handled_standalone = False
         if args.export_ris and existing_entries:
             out_dir.mkdir(parents=True, exist_ok=True)
             _write_text(ris_path, render_ris(existing_entries))
             print(f"Exported {len(existing_entries)} RIS record(s) -> {ris_path}")
+            handled_standalone = True
+        if args.export_prisma:
+            has_prisma_inputs = (
+                (out_dir / CACHE_SUBDIR / SCREENING_STATS_FILE).exists()
+                or (out_dir / RESEARCH_LOG_FILE).exists()
+                or bib_path.exists()
+            )
+            if has_prisma_inputs:
+                out_dir.mkdir(parents=True, exist_ok=True)
+                prisma_lang = resolve_language(args.lang, matrix_path, [])
+                prisma_stats = collect_prisma_stats(
+                    out_dir=out_dir, bib_path=bib_path, matrix_path=matrix_path
+                )
+                _write_text(prisma_path, render_prisma_summary(prisma_stats, lang=prisma_lang))
+                print(f"Exported PRISMA 2020 summary -> {prisma_path}")
+                handled_standalone = True
+        if handled_standalone:
             return 0
         print(
             f"Error: No input JSON files found (expected {out_dir / CACHE_SUBDIR / 'search_results.json'} or pass --input).",
@@ -1431,6 +1953,14 @@ def main(argv: list[str] | None = None) -> int:
             merged_entries, existing_notes=existing_notes, lang=effective_lang, style=args.style
         ),
     )
+    update_screening_build_summary(
+        out_dir=out_dir,
+        merged_entries=merged_entries,
+        existing_notes=existing_notes,
+        records_assessed=len(incoming_entries),
+        duplicates_removed=dup_count,
+        preexisting_entries=len(existing_entries),
+    )
 
     print(f"Processed {len(incoming_entries)} input record(s) from {len(input_files)} file(s).")
     print(f"  - Added new entries: {added_count}")
@@ -1447,6 +1977,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.export_ris:
         _write_text(ris_path, render_ris(merged_entries))
         print(f"Exported RIS: {ris_path}")
+
+    if args.export_prisma:
+        prisma_stats = collect_prisma_stats(
+            out_dir=out_dir, bib_path=bib_path, matrix_path=matrix_path
+        )
+        _write_text(prisma_path, render_prisma_summary(prisma_stats, lang=effective_lang))
+        print(f"Exported PRISMA 2020 summary: {prisma_path}")
 
     pdf_ready = [e.cite_key for e in merged_entries if e.local_pdf and e.source_scope != "full-text"]
     if pdf_ready:

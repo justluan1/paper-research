@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Multi-source academic paper search CLI (arXiv, OpenAlex, Crossref).
+"""Multi-source academic paper search CLI (arXiv, OpenAlex, Crossref, OpenReview, Europe PMC).
 
 Uses only the Python 3 standard library. No paid API keys required.
-Outputs token-budgeted JSON into <out-dir>/.cache/, supports configurable TTL caching,
-year/citation filtering, and optional Open Access PDF downloads into <out-dir>/pdfs/.
+Outputs token-budgeted JSON and PRISMA screening telemetry into <out-dir>/.cache/, supports
+configurable TTL caching, year/citation/retraction filtering, and optional Open Access PDF downloads.
 """
 
 from __future__ import annotations
@@ -46,15 +46,20 @@ from _common import (  # noqa: E402
 )
 from _venue_rank import VALID_RANKS, conference_ranking, rank_venue  # noqa: E402
 
-VALID_SOURCES = ("arxiv", "openalex", "crossref")
+DEFAULT_ALL_SOURCES = ("arxiv", "openalex", "crossref")
+VALID_SOURCES = ("arxiv", "openalex", "crossref", "openreview", "epmc")
 RETRYABLE_HTTP_CODES = {429, 500, 502, 503, 504}
+CROSSREF_RETRACTION_TYPES = {"retraction", "withdrawal"}
 PDFS_SUBDIR = "pdfs"
 FULLTEXT_SUBDIR = "fulltext"
 RESEARCH_LOG_FILE = "research_log.md"
+SCREENING_STATS_FILE = "screening_stats.json"
 
 ARXIV_API_URL = "https://export.arxiv.org/api/query"
 OPENALEX_API_URL = "https://api.openalex.org/works"
 CROSSREF_API_URL = "https://api.crossref.org/works"
+OPENREVIEW_API_URL = "https://api2.openreview.net/notes/search"
+EPMC_API_URL = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
 
 ARXIV_NS = {
     "atom": "http://www.w3.org/2005/Atom",
@@ -92,6 +97,11 @@ class PaperRecord:
     tag: str = ""
     issn: str = ""
     rank_quartile: str = "None"
+    retracted: bool = False
+    retraction_reason: str | None = None
+    pmid: str = ""
+    pmcid: str = ""
+    is_open_access: bool | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -150,9 +160,10 @@ def fetch_url(
     timeout: int = 15,
     max_retries: int = 2,
     backoff_base: float = 1.5,
-    sleep_fn: Callable[[float], None] = time.sleep,
+    sleep_fn: Callable[[float], None] | None = None,
 ) -> bytes:
     """Fetch raw bytes from a URL with retry and backoff on transient errors."""
+    sleep = sleep_fn or time.sleep
     req_headers = {"User-Agent": build_user_agent()}
     if headers:
         req_headers.update(headers)
@@ -171,12 +182,12 @@ def fetch_url(
             delay = backoff_base * (2**attempt)
             if retry_after and retry_after.isdigit():
                 delay = min(float(retry_after), 10.0)
-            sleep_fn(delay)
+            sleep(delay)
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             last_error = exc
             if attempt >= max_retries:
                 raise
-            sleep_fn(backoff_base * (2**attempt))
+            sleep(backoff_base * (2**attempt))
 
     assert last_error is not None
     raise last_error
@@ -386,6 +397,8 @@ def parse_openalex_json(payload: dict[str, Any], abstract_chars: int = 0) -> lis
         cited_by = item.get("cited_by_count")
         citation_count = int(cited_by) if isinstance(cited_by, int) else None
         entry_type = _map_openalex_entry_type(item.get("type"), venue)
+        retracted = bool(item.get("is_retracted") is True)
+        retraction_reason = "OpenAlex is_retracted=true" if retracted else None
 
         records.append(
             PaperRecord(
@@ -406,6 +419,8 @@ def parse_openalex_json(payload: dict[str, Any], abstract_chars: int = 0) -> lis
                 month=month,
                 pdf_url=pdf_url,
                 issn=issn,
+                retracted=retracted,
+                retraction_reason=retraction_reason,
             )
         )
     return records
@@ -434,6 +449,47 @@ def _extract_crossref_year_month(item: dict[str, Any]) -> tuple[int | None, str]
                     month = MONTH_NAMES.get(parts[1], "") if len(parts) >= 2 and isinstance(parts[1], int) else ""
                     return year, month
     return None, ""
+
+
+def _detect_crossref_retraction(item: dict[str, Any]) -> tuple[bool, str | None]:
+    """Detect retracted works and retraction notices in Crossref without misclassifying errata."""
+    updated_by = item.get("updated-by")
+    if isinstance(updated_by, list):
+        for upd in updated_by:
+            if not isinstance(upd, dict):
+                continue
+            u_type = normalize_whitespace(str(upd.get("type") or "")).lower()
+            if u_type in CROSSREF_RETRACTION_TYPES:
+                notice_doi = normalize_doi(upd.get("DOI"))
+                suffix = f" ({notice_doi})" if notice_doi else ""
+                return True, f"Crossref updated-by:{u_type}{suffix}"
+
+    relation = item.get("relation")
+    if isinstance(relation, dict):
+        retracted_by = relation.get("is-retracted-by")
+        if isinstance(retracted_by, list) and len(retracted_by) > 0:
+            first_id = ""
+            if isinstance(retracted_by[0], dict):
+                first_id = normalize_doi(retracted_by[0].get("id"))
+            suffix = f" ({first_id})" if first_id else ""
+            return True, f"Crossref relation:is-retracted-by{suffix}"
+
+    update_to = item.get("update-to")
+    if isinstance(update_to, list):
+        for upd in update_to:
+            if not isinstance(upd, dict):
+                continue
+            u_type = normalize_whitespace(str(upd.get("type") or "")).lower()
+            if u_type in CROSSREF_RETRACTION_TYPES:
+                target_doi = normalize_doi(upd.get("DOI"))
+                suffix = f" ({target_doi})" if target_doi else ""
+                return True, f"Crossref retraction notice (update-to:{u_type}){suffix}"
+
+    raw_type = normalize_whitespace(str(item.get("type") or "")).lower()
+    if raw_type == "retraction":
+        return True, "Crossref type:retraction"
+
+    return False, None
 
 
 def parse_crossref_json(payload: dict[str, Any], abstract_chars: int = 0) -> list[PaperRecord]:
@@ -490,6 +546,7 @@ def parse_crossref_json(payload: dict[str, Any], abstract_chars: int = 0) -> lis
         entry_type = _map_crossref_entry_type(item.get("type"))
         raw_issns = item.get("ISSN") or []
         issn = normalize_whitespace(str(raw_issns[0] if isinstance(raw_issns, list) and raw_issns else ""))
+        retracted, retraction_reason = _detect_crossref_retraction(item)
 
         records.append(
             PaperRecord(
@@ -510,9 +567,318 @@ def parse_crossref_json(payload: dict[str, Any], abstract_chars: int = 0) -> lis
                 month=month,
                 pdf_url=pdf_url,
                 issn=issn,
+                retracted=retracted,
+                retraction_reason=retraction_reason,
             )
         )
     return records
+
+
+def _unwrap_openreview_value(raw: Any) -> Any:
+    """Unwrap OpenReview API v2 {'value': ...} content wrappers."""
+    if isinstance(raw, dict) and "value" in raw:
+        return raw["value"]
+    return raw
+
+
+def _timestamp_ms_to_year_month(ts: Any) -> tuple[int | None, str]:
+    if isinstance(ts, bool) or not isinstance(ts, (int, float)) or ts <= 0:
+        return None, ""
+    try:
+        dt = datetime.fromtimestamp(ts / 1000.0, tz=timezone.utc)
+        return dt.year, MONTH_NAMES.get(dt.month, "")
+    except (OverflowError, OSError, ValueError):
+        return None, ""
+
+
+def parse_openreview_json(payload: dict[str, Any], abstract_chars: int = 0) -> list[PaperRecord]:
+    """Parse an OpenReview API v2 /notes/search JSON payload into root paper records only."""
+    notes = payload.get("notes") or []
+    if not isinstance(notes, list):
+        return []
+
+    records: list[PaperRecord] = []
+    for note in notes:
+        if not isinstance(note, dict):
+            continue
+        # Strictly exclude reviews, meta-reviews, comments, and rebuttals.
+        if note.get("replyto") is not None:
+            continue
+        content = note.get("content")
+        if not isinstance(content, dict):
+            continue
+
+        title = normalize_whitespace(str(_unwrap_openreview_value(content.get("title")) or ""))
+        if not title:
+            continue
+
+        raw_authors = _unwrap_openreview_value(content.get("authors"))
+        authors: list[str] = []
+        if isinstance(raw_authors, list):
+            for entry_author in raw_authors:
+                if isinstance(entry_author, dict):
+                    raw_name = (
+                        entry_author.get("fullname")
+                        or entry_author.get("fullName")
+                        or entry_author.get("name")
+                        or entry_author.get("display_name")
+                        or ""
+                    )
+                    if not raw_name and entry_author.get("username"):
+                        raw_name = re.sub(r"\d+$", "", str(entry_author["username"]).lstrip("~")).replace("_", " ")
+                    name = normalize_whitespace(str(raw_name))
+                else:
+                    name = normalize_whitespace(str(entry_author))
+                if name:
+                    authors.append(name)
+        elif isinstance(raw_authors, str):
+            authors = [normalize_whitespace(a) for a in raw_authors.split(",") if normalize_whitespace(a)]
+
+        raw_abstract = _unwrap_openreview_value(content.get("abstract"))
+        abstract = truncate_text(normalize_whitespace(str(raw_abstract or "")), abstract_chars)
+
+        venue = normalize_whitespace(str(_unwrap_openreview_value(content.get("venue")) or ""))
+        venueid = normalize_whitespace(str(_unwrap_openreview_value(content.get("venueid")) or ""))
+        if not venue:
+            venue = venueid or "OpenReview"
+
+        year, month = _timestamp_ms_to_year_month(
+            note.get("pdate") or note.get("cdate") or note.get("tcdate")
+        )
+        if year is None:
+            year = _extract_year(venue) or _extract_year(venueid)
+
+        forum_id = normalize_whitespace(str(note.get("forum") or note.get("id") or ""))
+        url = f"https://openreview.net/forum?id={forum_id}" if forum_id else ""
+
+        raw_pdf = normalize_whitespace(str(_unwrap_openreview_value(content.get("pdf")) or ""))
+        if raw_pdf.startswith("/"):
+            pdf_url = f"https://openreview.net{raw_pdf}"
+        else:
+            pdf_url = raw_pdf
+
+        arxiv_id = normalize_arxiv_id(pdf_url) if "arxiv.org" in pdf_url.lower() else ""
+        doi = normalize_doi(str(_unwrap_openreview_value(content.get("doi")) or ""))
+        v_low = venue.lower()
+        conf_tokens = (
+            "iclr", "neurips", "icml", "acl", "emnlp", "cvpr", "aaai",
+            "conference", "workshop", "poster", "oral", "spotlight",
+        )
+        non_accepted_tokens = ("submitted", "under review", "withdrawn", "rejected")
+        if any(tok in v_low for tok in conf_tokens) and not any(tok in v_low for tok in non_accepted_tokens):
+            entry_type = "inproceedings"
+        else:
+            entry_type = "misc"
+
+        records.append(
+            PaperRecord(
+                title=title,
+                authors=authors,
+                year=year,
+                venue=venue,
+                doi=doi,
+                arxiv_id=arxiv_id,
+                url=url,
+                abstract=abstract,
+                citation_count=None,
+                entry_type=entry_type,
+                source="openreview",
+                month=month,
+                pdf_url=pdf_url,
+            )
+        )
+    return records
+
+
+def parse_epmc_json(payload: dict[str, Any], abstract_chars: int = 0) -> list[PaperRecord]:
+    """Parse a Europe PMC REST search JSON payload (resultType=core) into PaperRecord objects."""
+    result_list = payload.get("resultList") or {}
+    items = result_list.get("result") if isinstance(result_list, dict) else []
+    if not isinstance(items, list):
+        return []
+
+    records: list[PaperRecord] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        title = strip_jats_tags(str(item.get("title") or "")).rstrip(".")
+        if not title:
+            continue
+
+        authors: list[str] = []
+        author_list = item.get("authorList") or {}
+        raw_authors = author_list.get("author") if isinstance(author_list, dict) else []
+        if isinstance(raw_authors, list):
+            for author in raw_authors:
+                if not isinstance(author, dict):
+                    continue
+                first = normalize_whitespace(str(author.get("firstName") or ""))
+                last = normalize_whitespace(str(author.get("lastName") or ""))
+                initials = normalize_whitespace(str(author.get("initials") or ""))
+                raw_full = normalize_whitespace(str(author.get("fullName") or ""))
+                if first and last:
+                    # MEDLINE firstName is sometimes just initials (e.g. "AA"); format cleanly.
+                    if first.isupper() and len(first) <= 4 and " " not in first and "." not in first:
+                        formatted_init = " ".join(f"{ch}." for ch in first if ch.isalpha())
+                        full_name = f"{formatted_init} {last}".strip() if formatted_init else f"{first} {last}"
+                    else:
+                        full_name = f"{first} {last}"
+                elif last and initials:
+                    formatted_init = " ".join(f"{ch}." for ch in initials if ch.isalpha())
+                    full_name = f"{formatted_init} {last}".strip() if formatted_init else f"{last} {initials}"
+                elif raw_full:
+                    full_name = raw_full
+                else:
+                    full_name = normalize_whitespace(str(author.get("collectiveName") or last))
+                if full_name:
+                    authors.append(full_name)
+
+        journal_info = item.get("journalInfo") if isinstance(item.get("journalInfo"), dict) else {}
+        journal_obj = journal_info.get("journal") if isinstance(journal_info.get("journal"), dict) else {}
+        venue = normalize_whitespace(
+            str(journal_obj.get("title") or item.get("journalTitle") or "")
+        )
+        issn = normalize_whitespace(str(journal_obj.get("issn") or journal_obj.get("essn") or ""))
+        volume = normalize_whitespace(str(journal_info.get("volume") or item.get("journalVolume") or ""))
+        number = normalize_whitespace(str(journal_info.get("issue") or item.get("issue") or ""))
+        pages = normalize_whitespace(str(item.get("pageInfo") or ""))
+
+        year = _extract_year(str(item.get("pubYear") or journal_info.get("yearOfPublication") or ""))
+        raw_month = journal_info.get("monthOfPublication")
+        if isinstance(raw_month, int):
+            month = MONTH_NAMES.get(raw_month, "")
+        else:
+            month = _extract_month(str(item.get("firstPublicationDate") or ""))
+
+        pmid = normalize_whitespace(str(item.get("pmid") or ""))
+        pmcid = normalize_whitespace(str(item.get("pmcid") or ""))
+        doi = normalize_doi(item.get("doi"))
+        is_oa_raw = normalize_whitespace(str(item.get("isOpenAccess") or "")).upper()
+        is_open_access = True if is_oa_raw == "Y" else (False if is_oa_raw == "N" else None)
+
+        pdf_url = ""
+        fallback_url = ""
+        ft_list = item.get("fullTextUrlList") or {}
+        ft_urls = ft_list.get("fullTextUrl") if isinstance(ft_list, dict) else []
+        if isinstance(ft_urls, list):
+            for entry_link in ft_urls:
+                if not isinstance(entry_link, dict):
+                    continue
+                link_url = normalize_whitespace(str(entry_link.get("url") or ""))
+                if not link_url:
+                    continue
+                if not fallback_url:
+                    fallback_url = link_url
+                doc_style = normalize_whitespace(str(entry_link.get("documentStyle") or "")).lower()
+                avail = normalize_whitespace(str(entry_link.get("availability") or "")).lower()
+                if doc_style == "pdf" and (
+                    is_open_access is True or "open access" in avail or "free" in avail
+                ):
+                    pdf_url = link_url
+                    break
+
+        if doi:
+            url = f"https://doi.org/{doi}"
+        elif pmid:
+            url = f"https://europepmc.org/article/MED/{pmid}"
+        elif pmcid:
+            url = f"https://europepmc.org/article/PMC/{pmcid}"
+        else:
+            url = fallback_url
+
+        abstract = truncate_text(strip_jats_tags(str(item.get("abstractText") or "")), abstract_chars)
+        cited_raw = item.get("citedByCount")
+        citation_count = int(cited_raw) if isinstance(cited_raw, int) else None
+
+        pub_type_list = item.get("pubTypeList") or {}
+        pub_types = pub_type_list.get("pubType") if isinstance(pub_type_list, dict) else []
+        pub_types_low = {
+            normalize_whitespace(str(pt)).lower() for pt in (pub_types if isinstance(pub_types, list) else [])
+        }
+        retracted = False
+        retraction_reason: str | None = None
+        if "retracted publication" in pub_types_low:
+            retracted = True
+            retraction_reason = "Europe PMC pubType:Retracted Publication"
+        elif "retraction of publication" in pub_types_low:
+            retracted = True
+            retraction_reason = "Europe PMC pubType:Retraction of Publication"
+
+        entry_type = "article" if venue else "misc"
+
+        records.append(
+            PaperRecord(
+                title=title,
+                authors=authors,
+                year=year,
+                venue=venue,
+                doi=doi,
+                arxiv_id="",
+                url=url,
+                abstract=abstract,
+                citation_count=citation_count,
+                entry_type=entry_type,
+                source="epmc",
+                volume=volume,
+                number=number,
+                pages=pages,
+                month=month,
+                pdf_url=pdf_url,
+                issn=issn,
+                retracted=retracted,
+                retraction_reason=retraction_reason,
+                pmid=pmid,
+                pmcid=pmcid,
+                is_open_access=is_open_access,
+            )
+        )
+    return records
+
+
+def _filter_records_with_stats(
+    records: list[PaperRecord],
+    limit: int,
+    year_from: int | None = None,
+    min_citations: int | None = None,
+    exclude_retracted: bool = False,
+    sort_by_citations: bool = False,
+    stats: dict[str, int] | None = None,
+) -> list[PaperRecord]:
+    """Filter parsed records while tracking exact PRISMA screening counts."""
+    raw_count = len(records)
+    filtered = list(records)
+    excluded_year = 0
+    excluded_citations = 0
+    excluded_retraction = 0
+
+    if year_from is not None:
+        kept = [r for r in filtered if r.year is not None and r.year >= year_from]
+        excluded_year = len(filtered) - len(kept)
+        filtered = kept
+
+    if min_citations is not None and min_citations > 0:
+        kept = [r for r in filtered if r.citation_count is None or r.citation_count >= min_citations]
+        excluded_citations = len(filtered) - len(kept)
+        filtered = kept
+        if sort_by_citations:
+            filtered.sort(key=lambda r: (r.citation_count is not None, r.citation_count or -1), reverse=True)
+
+    if exclude_retracted:
+        kept = [r for r in filtered if not r.retracted]
+        excluded_retraction = len(filtered) - len(kept)
+        filtered = kept
+
+    limited = filtered[:limit]
+    excluded_limit = len(filtered) - len(limited)
+
+    if stats is not None:
+        stats["identified"] = stats.get("identified", 0) + raw_count
+        stats["excluded_by_year"] = stats.get("excluded_by_year", 0) + excluded_year
+        stats["excluded_by_citations"] = stats.get("excluded_by_citations", 0) + excluded_citations
+        stats["excluded_by_retraction"] = stats.get("excluded_by_retraction", 0) + excluded_retraction
+        stats["excluded_by_limit"] = stats.get("excluded_by_limit", 0) + excluded_limit
+
+    return limited
 
 
 def search_arxiv(
@@ -523,6 +889,8 @@ def search_arxiv(
     abstract_chars: int = 0,
     timeout: int = 15,
     fetcher: Callable[..., bytes] | None = None,
+    exclude_retracted: bool = False,
+    stats: dict[str, int] | None = None,
 ) -> list[PaperRecord]:
     """Query the arXiv API and return normalized PaperRecord results."""
     _ = min_citations  # arXiv does not provide citation counts; retained for priority sorting.
@@ -540,9 +908,15 @@ def search_arxiv(
     url = f"{ARXIV_API_URL}?{params}"
     raw_bytes = fetch(url, headers={"Accept": "application/atom+xml"}, timeout=timeout)
     records = parse_arxiv_xml(raw_bytes.decode("utf-8", errors="replace"), abstract_chars=abstract_chars)
-    if year_from is not None:
-        records = [r for r in records if r.year is not None and r.year >= year_from]
-    return records[:limit]
+    return _filter_records_with_stats(
+        records,
+        limit=limit,
+        year_from=year_from,
+        min_citations=None,
+        exclude_retracted=exclude_retracted,
+        sort_by_citations=False,
+        stats=stats,
+    )
 
 
 def search_openalex(
@@ -553,6 +927,8 @@ def search_openalex(
     abstract_chars: int = 0,
     timeout: int = 15,
     fetcher: Callable[..., bytes] | None = None,
+    exclude_retracted: bool = False,
+    stats: dict[str, int] | None = None,
 ) -> list[PaperRecord]:
     """Query the OpenAlex /works API and return normalized PaperRecord results."""
     fetch = fetcher or fetch_url
@@ -561,7 +937,7 @@ def search_openalex(
         "per-page": limit,
         "select": (
             "id,doi,display_name,publication_year,publication_date,type,cited_by_count,"
-            "authorships,primary_location,best_oa_location,open_access,"
+            "is_retracted,authorships,primary_location,best_oa_location,open_access,"
             "abstract_inverted_index,biblio,ids"
         ),
     }
@@ -585,12 +961,15 @@ def search_openalex(
     raw_bytes = fetch(url, headers={"Accept": "application/json"}, timeout=timeout)
     payload = json.loads(raw_bytes.decode("utf-8", errors="replace"))
     records = parse_openalex_json(payload, abstract_chars=abstract_chars)
-    if year_from is not None:
-        records = [r for r in records if r.year is not None and r.year >= year_from]
-    if min_citations is not None and min_citations > 0:
-        records = [r for r in records if r.citation_count is None or r.citation_count >= min_citations]
-        records.sort(key=lambda r: (r.citation_count is not None, r.citation_count or -1), reverse=True)
-    return records[:limit]
+    return _filter_records_with_stats(
+        records,
+        limit=limit,
+        year_from=year_from,
+        min_citations=min_citations,
+        exclude_retracted=exclude_retracted,
+        sort_by_citations=True,
+        stats=stats,
+    )
 
 
 def search_crossref(
@@ -601,6 +980,8 @@ def search_crossref(
     abstract_chars: int = 0,
     timeout: int = 15,
     fetcher: Callable[..., bytes] | None = None,
+    exclude_retracted: bool = False,
+    stats: dict[str, int] | None = None,
 ) -> list[PaperRecord]:
     """Query the Crossref /works API and return normalized PaperRecord results."""
     fetch = fetcher or fetch_url
@@ -610,7 +991,8 @@ def search_crossref(
         "rows": fetch_rows,
         "select": (
             "DOI,title,author,issued,published-print,published-online,"
-            "container-title,volume,issue,page,type,URL,abstract,is-referenced-by-count,link"
+            "container-title,volume,issue,page,type,URL,abstract,is-referenced-by-count,"
+            "link,ISSN,updated-by,update-to,relation"
         ),
     }
     if year_from is not None:
@@ -623,19 +1005,101 @@ def search_crossref(
     raw_bytes = fetch(url, headers={"Accept": "application/json"}, timeout=timeout)
     payload = json.loads(raw_bytes.decode("utf-8", errors="replace"))
     records = parse_crossref_json(payload, abstract_chars=abstract_chars)
-    if year_from is not None:
-        records = [r for r in records if r.year is not None and r.year >= year_from]
-    if min_citations is not None and min_citations > 0:
-        records = [r for r in records if r.citation_count is None or r.citation_count >= min_citations]
-        records.sort(key=lambda r: (r.citation_count is not None, r.citation_count or -1), reverse=True)
-    return records[:limit]
+    return _filter_records_with_stats(
+        records,
+        limit=limit,
+        year_from=year_from,
+        min_citations=min_citations,
+        exclude_retracted=exclude_retracted,
+        sort_by_citations=True,
+        stats=stats,
+    )
+
+
+def search_openreview(
+    query: str,
+    limit: int = 10,
+    year_from: int | None = None,
+    min_citations: int | None = None,
+    abstract_chars: int = 0,
+    timeout: int = 15,
+    fetcher: Callable[..., bytes] | None = None,
+    exclude_retracted: bool = False,
+    stats: dict[str, int] | None = None,
+) -> list[PaperRecord]:
+    """Query OpenReview API v2 (/notes/search) for root ML/AI submissions with 429 retry/backoff."""
+    _ = min_citations  # OpenReview does not expose citation counts.
+    fetch_limit = min(max(limit * (3 if year_from else 2), limit), 100)
+    query_params = {
+        "term": query,
+        "source": "forum",
+        "limit": fetch_limit,
+    }
+    url = f"{OPENREVIEW_API_URL}?{urllib.parse.urlencode(query_params)}"
+    if fetcher is not None:
+        raw_bytes = fetcher(url, headers={"Accept": "application/json"}, timeout=timeout)
+    else:
+        raw_bytes = fetch_url(
+            url,
+            headers={"Accept": "application/json"},
+            timeout=timeout,
+            max_retries=3,
+            backoff_base=2.0,
+        )
+    payload = json.loads(raw_bytes.decode("utf-8", errors="replace"))
+    records = parse_openreview_json(payload, abstract_chars=abstract_chars)
+    return _filter_records_with_stats(
+        records,
+        limit=limit,
+        year_from=year_from,
+        min_citations=None,
+        exclude_retracted=exclude_retracted,
+        sort_by_citations=False,
+        stats=stats,
+    )
+
+
+def search_epmc(
+    query: str,
+    limit: int = 10,
+    year_from: int | None = None,
+    min_citations: int | None = None,
+    abstract_chars: int = 0,
+    timeout: int = 15,
+    fetcher: Callable[..., bytes] | None = None,
+    exclude_retracted: bool = False,
+    stats: dict[str, int] | None = None,
+) -> list[PaperRecord]:
+    """Query Europe PMC REST API with resultType=core&format=json for biomedical literature."""
+    fetch = fetcher or fetch_url
+    fetch_size = min(max(limit * 2 if (year_from or min_citations) else limit, limit), 100)
+    query_expr = f"({query}) AND PUB_YEAR:[{year_from} TO 2100]" if year_from is not None else query
+    query_params = {
+        "query": query_expr,
+        "resultType": "core",
+        "format": "json",
+        "pageSize": fetch_size,
+    }
+    url = f"{EPMC_API_URL}?{urllib.parse.urlencode(query_params)}"
+    raw_bytes = fetch(url, headers={"Accept": "application/json"}, timeout=timeout)
+    payload = json.loads(raw_bytes.decode("utf-8", errors="replace"))
+    records = parse_epmc_json(payload, abstract_chars=abstract_chars)
+    return _filter_records_with_stats(
+        records,
+        limit=limit,
+        year_from=year_from,
+        min_citations=min_citations,
+        exclude_retracted=exclude_retracted,
+        sort_by_citations=True,
+        stats=stats,
+    )
 
 
 def parse_sources(source_arg: str) -> list[str]:
-    """Parse --source argument ('all' or comma-separated source names)."""
+    """Parse --source argument ('all' -> default 3 core sources, or comma-separated subset)."""
     normalized = source_arg.strip().lower()
     if normalized == "all":
-        return list(VALID_SOURCES)
+        return list(DEFAULT_ALL_SOURCES)
     chosen: list[str] = []
     for part in normalized.split(","):
         token = part.strip()
@@ -662,6 +1126,7 @@ def compute_cache_path(
     abstract_chars: int,
     tag: str = "",
     snowball: str = "",
+    exclude_retracted: bool = False,
 ) -> Path:
     """Compute a deterministic cache file path inside <out-dir>/.cache/."""
     payload = json.dumps(
@@ -674,6 +1139,7 @@ def compute_cache_path(
             "abstract_chars": abstract_chars,
             "tag": normalize_whitespace(tag),
             "snowball": normalize_whitespace(snowball).lower(),
+            "exclude_retracted": bool(exclude_retracted),
         },
         sort_keys=True,
     )
@@ -1008,7 +1474,7 @@ def download_open_access_pdfs(
 OPENALEX_WORK_ID_RE = re.compile(r"(?:https?://openalex\.org/)?(W\d+)$", re.IGNORECASE)
 OPENALEX_FULL_SELECT = (
     "id,doi,display_name,publication_year,publication_date,type,cited_by_count,"
-    "authorships,primary_location,best_oa_location,open_access,"
+    "is_retracted,authorships,primary_location,best_oa_location,open_access,"
     "abstract_inverted_index,biblio,ids"
 )
 
@@ -1061,6 +1527,7 @@ def run_snowball(
     use_cache: bool = True,
     today_iso: str | None = None,
     cache_ttl_days: int = 1,
+    exclude_retracted: bool = False,
 ) -> dict[str, Any]:
     """Expand backward references and forward citations from a seed DOI/OpenAlex ID."""
     seed_kind, seed_id = normalize_snowball_target(seed)
@@ -1078,6 +1545,7 @@ def run_snowball(
             abstract_chars=abstract_chars,
             tag=clean_tag,
             snowball=seed_id,
+            exclude_retracted=exclude_retracted,
         )
         if use_cache:
             cached_result = load_daily_cache(
@@ -1157,6 +1625,14 @@ def run_snowball(
     referenced_works = seed_payload.get("referenced_works") or []
 
     backward_records: list[PaperRecord] = []
+    snowball_screening: dict[str, Any] = {
+        "identified_by_source": {"openalex_backward": 0, "openalex_forward": 0},
+        "excluded_by_year": 0,
+        "excluded_by_citations": 0,
+        "excluded_by_retraction": 0,
+        "excluded_by_limit": 0,
+        "duplicates_removed_in_search": 0,
+    }
     ref_ids: list[str] = []
     max_refs = min(max(limit * 2, limit), 50)
     for raw_ref in referenced_works:
@@ -1187,12 +1663,20 @@ def run_snowball(
             back_bytes = fetch(back_url, headers={"Accept": "application/json"}, timeout=timeout)
             back_payload = json.loads(back_bytes.decode("utf-8", errors="replace"))
             parsed = parse_openalex_json(back_payload, abstract_chars=abstract_chars)
-            if year_from is not None:
-                parsed = [r for r in parsed if r.year is not None and r.year >= year_from]
-            if min_citations is not None and min_citations > 0:
-                parsed = [r for r in parsed if r.citation_count is None or r.citation_count >= min_citations]
-                parsed.sort(key=lambda r: (r.citation_count is not None, r.citation_count or -1), reverse=True)
-            for r in parsed[:limit]:
+            back_stats: dict[str, int] = {}
+            kept_back = _filter_records_with_stats(
+                parsed,
+                limit=limit,
+                year_from=year_from,
+                min_citations=min_citations,
+                exclude_retracted=exclude_retracted,
+                sort_by_citations=True,
+                stats=back_stats,
+            )
+            snowball_screening["identified_by_source"]["openalex_backward"] = back_stats.get("identified", 0)
+            for k in ("excluded_by_year", "excluded_by_citations", "excluded_by_retraction", "excluded_by_limit"):
+                snowball_screening[k] += back_stats.get(k, 0)
+            for r in kept_back:
                 r.source = "openalex-backward"
                 r.tag = clean_tag
                 backward_records.append(r)
@@ -1231,12 +1715,20 @@ def run_snowball(
             fwd_bytes = fetch(fwd_url, headers={"Accept": "application/json"}, timeout=timeout)
             fwd_payload = json.loads(fwd_bytes.decode("utf-8", errors="replace"))
             parsed = parse_openalex_json(fwd_payload, abstract_chars=abstract_chars)
-            if year_from is not None:
-                parsed = [r for r in parsed if r.year is not None and r.year >= year_from]
-            if min_citations is not None and min_citations > 0:
-                parsed = [r for r in parsed if r.citation_count is None or r.citation_count >= min_citations]
-                parsed.sort(key=lambda r: (r.citation_count is not None, r.citation_count or -1), reverse=True)
-            for r in parsed[:limit]:
+            fwd_stats: dict[str, int] = {}
+            kept_fwd = _filter_records_with_stats(
+                parsed,
+                limit=limit,
+                year_from=year_from,
+                min_citations=min_citations,
+                exclude_retracted=exclude_retracted,
+                sort_by_citations=True,
+                stats=fwd_stats,
+            )
+            snowball_screening["identified_by_source"]["openalex_forward"] = fwd_stats.get("identified", 0)
+            for k in ("excluded_by_year", "excluded_by_citations", "excluded_by_retraction", "excluded_by_limit"):
+                snowball_screening[k] += fwd_stats.get(k, 0)
+            for r in kept_fwd:
                 r.source = "openalex-forward"
                 r.tag = clean_tag
                 forward_records.append(r)
@@ -1265,6 +1757,7 @@ def run_snowball(
         )
         dedupe_key = rec.doi or rec.url or rec.title.lower()
         if dedupe_key and dedupe_key in seen_ids:
+            snowball_screening["duplicates_removed_in_search"] += 1
             continue
         if dedupe_key:
             seen_ids.add(dedupe_key)
@@ -1276,6 +1769,7 @@ def run_snowball(
             reverse=True,
         )
 
+    snowball_screening["retained_after_search"] = len(combined_papers)
     result: dict[str, Any] = {
         "metadata": {
             "query": f"snowball:{seed_id}",
@@ -1286,9 +1780,11 @@ def run_snowball(
             "limit_per_source": limit,
             "year_from": year_from,
             "min_citations": min_citations,
+            "exclude_retracted": exclude_retracted,
             "retrieved_at": datetime.now(timezone.utc).isoformat(),
             "cache_hit": False,
             "total_retrieved": len(combined_papers),
+            "screening": snowball_screening,
         },
         "source_status": source_status,
         "papers": combined_papers,
@@ -1320,6 +1816,7 @@ def run_search(
     use_cache: bool = True,
     today_iso: str | None = None,
     cache_ttl_days: int = 1,
+    exclude_retracted: bool = False,
 ) -> dict[str, Any]:
     """Execute search across selected sources with same-day caching and error isolation."""
     clean_tag = normalize_whitespace(tag)
@@ -1334,6 +1831,7 @@ def run_search(
             min_citations=min_citations,
             abstract_chars=abstract_chars,
             tag=clean_tag,
+            exclude_retracted=exclude_retracted,
         )
         if use_cache:
             cached_result = load_daily_cache(
@@ -1342,17 +1840,27 @@ def run_search(
             if cached_result is not None:
                 return cached_result
 
-    fetch = fetcher or fetch_url
     dispatch = {
         "arxiv": search_arxiv,
         "openalex": search_openalex,
         "crossref": search_crossref,
+        "openreview": search_openreview,
+        "epmc": search_epmc,
     }
     all_papers: list[dict[str, Any]] = []
     source_status: dict[str, dict[str, Any]] = {}
+    screening: dict[str, Any] = {
+        "identified_by_source": {},
+        "excluded_by_year": 0,
+        "excluded_by_citations": 0,
+        "excluded_by_retraction": 0,
+        "excluded_by_limit": 0,
+        "duplicates_removed_in_search": 0,
+    }
 
     for src in sources:
         search_fn = dispatch[src]
+        src_stats: dict[str, int] = {}
         try:
             records = search_fn(
                 query=query,
@@ -1361,7 +1869,9 @@ def run_search(
                 min_citations=min_citations,
                 abstract_chars=abstract_chars,
                 timeout=timeout,
-                fetcher=fetch,
+                fetcher=fetcher,
+                exclude_retracted=exclude_retracted,
+                stats=src_stats,
             )
             serialized = []
             for r in records:
@@ -1374,26 +1884,34 @@ def run_search(
                 )
                 serialized.append(r.to_dict())
             all_papers.extend(serialized)
+            screening["identified_by_source"][src] = src_stats.get("identified", len(serialized))
+            for k in ("excluded_by_year", "excluded_by_citations", "excluded_by_retraction", "excluded_by_limit"):
+                screening[k] += src_stats.get(k, 0)
             source_status[src] = {
                 "status": "ok" if serialized else "empty",
                 "count": len(serialized),
                 "error": "",
             }
         except urllib.error.HTTPError as exc:
+            screening["identified_by_source"][src] = 0
             source_status[src] = {
                 "status": "error",
                 "count": 0,
                 "error": f"HTTP {exc.code}: {exc.reason}",
             }
         except (urllib.error.URLError, TimeoutError, OSError, ET.ParseError, json.JSONDecodeError) as exc:
+            screening["identified_by_source"][src] = 0
             source_status[src] = {
                 "status": "error",
                 "count": 0,
                 "error": str(exc),
             }
 
+    pre_bm25_count = len(all_papers)
     all_papers = rerank_bm25(query, all_papers)
     all_papers = all_papers[:limit]
+    screening["excluded_by_limit"] += max(pre_bm25_count - len(all_papers), 0)
+    screening["retained_after_search"] = len(all_papers)
 
     result: dict[str, Any] = {
         "metadata": {
@@ -1403,9 +1921,11 @@ def run_search(
             "limit_per_source": limit,
             "year_from": year_from,
             "min_citations": min_citations,
+            "exclude_retracted": exclude_retracted,
             "retrieved_at": datetime.now(timezone.utc).isoformat(),
             "cache_hit": False,
             "total_retrieved": len(all_papers),
+            "screening": screening,
         },
         "source_status": source_status,
         "papers": all_papers,
@@ -1475,6 +1995,109 @@ def save_results(
         target,
         json.dumps(result, indent=2, ensure_ascii=False) + "\n",
     )
+    return target
+
+
+def save_screening_stats(
+    result: dict[str, Any],
+    out_dir: Path,
+    append: bool = False,
+    now_dt: datetime | None = None,
+) -> Path:
+    """Persist structured PRISMA 2020 screening counts into <out-dir>/.cache/screening_stats.json."""
+    cache_dir = out_dir / CACHE_SUBDIR
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    target = cache_dir / SCREENING_STATS_FILE
+    now = now_dt or datetime.now(timezone.utc)
+
+    meta = result.get("metadata") or {}
+    screening = meta.get("screening") if isinstance(meta.get("screening"), dict) else None
+    if screening is None:
+        identified_by_source = {
+            src: int(info.get("count", 0))
+            for src, info in (result.get("source_status") or {}).items()
+            if info.get("status") != "error"
+        }
+        screening = {
+            "identified_by_source": identified_by_source,
+            "excluded_by_year": 0,
+            "excluded_by_citations": 0,
+            "excluded_by_retraction": 0,
+            "excluded_by_limit": 0,
+            "duplicates_removed_in_search": 0,
+            "retained_after_search": len(result.get("papers") or []),
+        }
+
+    run_entry = {
+        "timestamp": now.isoformat(),
+        "query": str(meta.get("query") or ""),
+        "year_from": meta.get("year_from"),
+        "min_citations": meta.get("min_citations"),
+        "exclude_retracted": bool(meta.get("exclude_retracted", False)),
+        "cache_hit": bool(meta.get("cache_hit", False)),
+        "identified_by_source": {
+            str(k): int(v) for k, v in (screening.get("identified_by_source") or {}).items()
+        },
+        "excluded_by_year": int(screening.get("excluded_by_year", 0)),
+        "excluded_by_citations": int(screening.get("excluded_by_citations", 0)),
+        "excluded_by_retraction": int(screening.get("excluded_by_retraction", 0)),
+        "excluded_by_limit": int(screening.get("excluded_by_limit", 0)),
+        "duplicates_removed_in_search": int(screening.get("duplicates_removed_in_search", 0)),
+        "retained_after_search": int(
+            screening.get("retained_after_search", len(result.get("papers") or []))
+        ),
+    }
+
+    runs: list[dict[str, Any]] = []
+    existing_build_summary: dict[str, Any] | None = None
+    if append and target.exists():
+        try:
+            existing = json.loads(target.read_text(encoding="utf-8"))
+            if isinstance(existing, dict):
+                if isinstance(existing.get("runs"), list):
+                    runs = [r for r in existing["runs"] if isinstance(r, dict)]
+                if isinstance(existing.get("build_summary"), dict):
+                    existing_build_summary = existing["build_summary"]
+        except (json.JSONDecodeError, OSError):
+            runs = []
+
+    runs.append(run_entry)
+
+    total_by_source: dict[str, int] = {}
+    excluded_by_year = 0
+    excluded_by_citations = 0
+    excluded_by_retraction = 0
+    excluded_by_limit = 0
+    duplicates_in_search = 0
+    retained_after_search = 0
+    for r in runs:
+        for src, cnt in (r.get("identified_by_source") or {}).items():
+            total_by_source[src] = total_by_source.get(src, 0) + int(cnt)
+        excluded_by_year += int(r.get("excluded_by_year", 0))
+        excluded_by_citations += int(r.get("excluded_by_citations", 0))
+        excluded_by_retraction += int(r.get("excluded_by_retraction", 0))
+        excluded_by_limit += int(r.get("excluded_by_limit", 0))
+        duplicates_in_search += int(r.get("duplicates_removed_in_search", 0))
+        retained_after_search += int(r.get("retained_after_search", 0))
+
+    payload: dict[str, Any] = {
+        "updated_at": now.isoformat(),
+        "runs": runs,
+        "screening_totals": {
+            "identified_by_source": total_by_source,
+            "total_identified": sum(total_by_source.values()),
+            "excluded_by_year": excluded_by_year,
+            "excluded_by_citations": excluded_by_citations,
+            "excluded_by_retraction": excluded_by_retraction,
+            "excluded_by_limit": excluded_by_limit,
+            "duplicates_removed_in_search": duplicates_in_search,
+            "retained_after_search": retained_after_search,
+        },
+    }
+    if existing_build_summary is not None:
+        payload["build_summary"] = existing_build_summary
+
+    _write_text(target, json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
     return target
 
 
@@ -1562,19 +2185,28 @@ def format_paper_summary_line(
     year_str = str(year) if year else "n.d."
     cites = paper.get("citation_count")
     cites_str = str(cites) if cites is not None else "-"
-    title = truncate_text(normalize_whitespace(str(paper.get("title") or "Untitled")), max_title_chars)
+    raw_title = normalize_whitespace(str(paper.get("title") or "Untitled"))
+    is_retracted = bool(paper.get("retracted"))
+    if is_retracted and not raw_title.upper().startswith("[RETRACTED]"):
+        raw_title = f"[RETRACTED] {raw_title}"
+    title = truncate_text(raw_title, max_title_chars)
     source = str(paper.get("source") or "?")
 
     doi = str(paper.get("doi") or "")
     arxiv_id = str(paper.get("arxiv_id") or "")
+    pmid = str(paper.get("pmid") or "")
     if doi:
         ident = doi
     elif arxiv_id:
         ident = f"arXiv:{arxiv_id}"
+    elif pmid:
+        ident = f"PMID:{pmid}"
     else:
         ident = "-"
 
     tags: list[str] = []
+    if is_retracted:
+        tags.append("[RETRACTED]")
     if paper.get("local_fulltext"):
         tags.append("[FULLTEXT]")
     if paper.get("local_pdf"):
@@ -1587,7 +2219,7 @@ def format_paper_summary_line(
 
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Search real academic papers from arXiv, OpenAlex, and Crossref (stdlib only)."
+        description="Search real academic papers from arXiv, OpenAlex, Crossref, OpenReview, and Europe PMC (stdlib only)."
     )
     parser.add_argument(
         "--query",
@@ -1597,7 +2229,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--snowball",
         default=None,
-        help="Seed DOI or OpenAlex work ID (e.g. W2741809807) for backward/forward citation snowballing.",
+        help="Seed DOI, OpenAlex work ID (e.g. W2741809807), or arXiv ID for citation snowballing.",
     )
     parser.add_argument(
         "--tag",
@@ -1607,7 +2239,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--source",
         default="all",
-        help="Sources to query: 'all' or comma-separated subset of arxiv,openalex,crossref.",
+        help=(
+            "Sources to query: 'all' (default: arxiv,openalex,crossref) or comma-separated "
+            "subset of arxiv,openalex,crossref,openreview,epmc."
+        ),
     )
     parser.add_argument(
         "--limit",
@@ -1642,9 +2277,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=None,
         help=(
             "Filter and prioritize papers with at least N citations when citation metadata is "
-            "available (OpenAlex/Crossref); papers without citation metadata (e.g. arXiv) are "
-            "retained after highly cited results."
+            "available (OpenAlex/Crossref/Europe PMC); papers without citation metadata (e.g. arXiv) "
+            "are retained after highly cited results."
         ),
+    )
+    parser.add_argument(
+        "--exclude-retracted",
+        action="store_true",
+        help="Exclude retracted papers/notices during search and record exclusions in PRISMA stats.",
     )
     parser.add_argument(
         "--no-cache",
@@ -1717,6 +2357,8 @@ def run_doctor(workspace: Path, timeout: int = 5) -> list[tuple[str, bool, str]]
         "arXiv": "https://export.arxiv.org/api/query?search_query=all:test&max_results=1",
         "OpenAlex": "https://api.openalex.org/works?per-page=1",
         "Crossref": "https://api.crossref.org/works?rows=1",
+        "OpenReview": "https://api2.openreview.net/notes/search?term=test&source=forum&limit=1",
+        "Europe PMC": "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=test&resultType=core&format=json&pageSize=1",
     }
     for name, url in endpoints.items():
         started = time.monotonic()
@@ -1752,7 +2394,7 @@ def main(argv: list[str] | None = None) -> int:
             for path in (
                 list(cache_dir.glob("query_*.json"))
                 + list(cache_dir.glob("venue_*.json"))
-                + [cache_dir / "search_results.json"]
+                + [cache_dir / "search_results.json", cache_dir / SCREENING_STATS_FILE]
             ):
                 if path.is_file():
                     path.unlink()
@@ -1799,6 +2441,7 @@ def main(argv: list[str] | None = None) -> int:
             cache_dir=out_dir / CACHE_SUBDIR,
             use_cache=not args.no_cache,
             cache_ttl_days=args.cache_ttl,
+            exclude_retracted=args.exclude_retracted,
         )
 
     if snowball_str:
@@ -1814,6 +2457,7 @@ def main(argv: list[str] | None = None) -> int:
                 cache_dir=out_dir / CACHE_SUBDIR,
                 use_cache=not args.no_cache,
                 cache_ttl_days=args.cache_ttl,
+                exclude_retracted=args.exclude_retracted,
             )
         except ValueError as exc:
             print(f"Error: {exc}", file=sys.stderr)
@@ -1822,6 +2466,20 @@ def main(argv: list[str] | None = None) -> int:
     if search_result is not None and snowball_result is not None:
         combined_papers = list(search_result["papers"]) + list(snowball_result["papers"])
         combined_status = {**search_result["source_status"], **snowball_result["source_status"]}
+        s_scr = dict(search_result["metadata"].get("screening") or {})
+        sn_scr = dict(snowball_result["metadata"].get("screening") or {})
+        merged_ident = dict(s_scr.get("identified_by_source") or {})
+        for k, v in (sn_scr.get("identified_by_source") or {}).items():
+            merged_ident[k] = merged_ident.get(k, 0) + int(v)
+        combined_screening = {
+            "identified_by_source": merged_ident,
+            "excluded_by_year": int(s_scr.get("excluded_by_year", 0)) + int(sn_scr.get("excluded_by_year", 0)),
+            "excluded_by_citations": int(s_scr.get("excluded_by_citations", 0)) + int(sn_scr.get("excluded_by_citations", 0)),
+            "excluded_by_retraction": int(s_scr.get("excluded_by_retraction", 0)) + int(sn_scr.get("excluded_by_retraction", 0)),
+            "excluded_by_limit": int(s_scr.get("excluded_by_limit", 0)) + int(sn_scr.get("excluded_by_limit", 0)),
+            "duplicates_removed_in_search": int(s_scr.get("duplicates_removed_in_search", 0)) + int(sn_scr.get("duplicates_removed_in_search", 0)),
+            "retained_after_search": len(combined_papers),
+        }
         result = {
             "metadata": {
                 **search_result["metadata"],
@@ -1833,6 +2491,7 @@ def main(argv: list[str] | None = None) -> int:
                     and snowball_result["metadata"].get("cache_hit")
                 ),
                 "total_retrieved": len(combined_papers),
+                "screening": combined_screening,
             },
             "source_status": combined_status,
             "papers": combined_papers,
@@ -1842,8 +2501,15 @@ def main(argv: list[str] | None = None) -> int:
         result = search_result if search_result is not None else snowball_result  # type: ignore[assignment]
 
     if query_str:
+        pre_limit_count = len(result["papers"])
         result["papers"] = rerank_bm25(query_str, result["papers"])[:args.limit]
         result["metadata"]["total_retrieved"] = len(result["papers"])
+        if isinstance(result["metadata"].get("screening"), dict):
+            result["metadata"]["screening"]["excluded_by_limit"] = (
+                int(result["metadata"]["screening"].get("excluded_by_limit", 0))
+                + max(pre_limit_count - len(result["papers"]), 0)
+            )
+            result["metadata"]["screening"]["retained_after_search"] = len(result["papers"])
     for paper in result["papers"]:
         venue = str(paper.get("venue") or "")
         is_preprint = bool(re.search(r"\barxiv\b", venue, re.IGNORECASE))
@@ -1890,6 +2556,7 @@ def main(argv: list[str] | None = None) -> int:
         out_file=args.out_file,
         append=args.append,
     )
+    save_screening_stats(result=result, out_dir=out_dir, append=args.append)
     log_path = append_research_log(result=result, out_dir=out_dir)
 
     # Concise stdout summary (1 line/paper: cite_key | year | title | source | doi; abstracts stay in JSON).

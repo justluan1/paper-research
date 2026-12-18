@@ -723,5 +723,399 @@ class TestV11SearchFeatures(unittest.TestCase):
         self.assertEqual(vr.rank_venue("Journal of Unverified Studies"), "None")
 
 
+class TestV111SearchFeatures(unittest.TestCase):
+    def test_openalex_retraction_parsing_and_select_field(self) -> None:
+        payload = {
+            "results": [
+                {
+                    "id": "https://openalex.org/W9001",
+                    "doi": "https://doi.org/10.1000/retracted.oa",
+                    "display_name": "Fabricated Benchmark Results",
+                    "publication_year": 2024,
+                    "is_retracted": True,
+                    "cited_by_count": 11,
+                    "authorships": [{"author": {"display_name": "Eve Mallory"}}],
+                    "primary_location": {"source": {"display_name": "Journal of Tests"}},
+                },
+                {
+                    "id": "https://openalex.org/W9002",
+                    "doi": "https://doi.org/10.1000/clean.oa",
+                    "display_name": "Verified Clean Study",
+                    "publication_year": 2024,
+                    "is_retracted": False,
+                    "cited_by_count": 9,
+                    "authorships": [{"author": {"display_name": "Ada Lovelace"}}],
+                    "primary_location": {"source": {"display_name": "Journal of Tests"}},
+                },
+            ]
+        }
+        seen_urls: list[str] = []
+
+        def fake_fetch(url: str, headers=None, timeout: int = 15) -> bytes:
+            seen_urls.append(url)
+            return json.dumps(payload).encode("utf-8")
+
+        records = sp.search_openalex("benchmark", limit=5, fetcher=fake_fetch)
+        self.assertEqual(len(records), 2)
+        self.assertIn("is_retracted", seen_urls[0])
+        self.assertIn("is_retracted", sp.OPENALEX_FULL_SELECT)
+        self.assertTrue(records[0].retracted)
+        self.assertIn("OpenAlex", records[0].retraction_reason or "")
+        self.assertFalse(records[1].retracted)
+        self.assertIsNone(records[1].retraction_reason)
+
+    def test_crossref_retraction_signals_and_erratum_exclusion(self) -> None:
+        payload = {
+            "message": {
+                "items": [
+                    {
+                        "DOI": "10.1000/orig.retracted",
+                        "title": ["Original Paper Retracted via updated-by"],
+                        "author": [{"given": "A", "family": "One"}],
+                        "issued": {"date-parts": [[2023, 5]]},
+                        "type": "journal-article",
+                        "updated-by": [{"DOI": "10.1000/ret.notice", "type": "retraction"}],
+                    },
+                    {
+                        "DOI": "10.1000/orig.withdrawn",
+                        "title": ["Original Paper Withdrawn via updated-by"],
+                        "author": [{"given": "B", "family": "Two"}],
+                        "issued": {"date-parts": [[2023, 6]]},
+                        "type": "journal-article",
+                        "updated-by": [{"DOI": "10.1000/wd.notice", "type": "withdrawal"}],
+                    },
+                    {
+                        "DOI": "10.1000/orig.relation",
+                        "title": ["Original Paper Retracted via relation"],
+                        "author": [{"given": "C", "family": "Three"}],
+                        "issued": {"date-parts": [[2023, 7]]},
+                        "type": "journal-article",
+                        "relation": {"is-retracted-by": [{"id": "10.1000/ret.rel"}]},
+                    },
+                    {
+                        "DOI": "10.1000/ret.notice",
+                        "title": ["Retraction Notice: Original Paper"],
+                        "author": [{"given": "D", "family": "Editor"}],
+                        "issued": {"date-parts": [[2024, 1]]},
+                        "type": "journal-article",
+                        "update-to": [{"DOI": "10.1000/orig.retracted", "type": "retraction"}],
+                    },
+                    {
+                        "DOI": "10.1000/clean.erratum",
+                        "title": ["Clean Paper With Minor Correction"],
+                        "author": [{"given": "E", "family": "Five"}],
+                        "issued": {"date-parts": [[2024, 2]]},
+                        "type": "journal-article",
+                        "updated-by": [{"DOI": "10.1000/corr.1", "type": "correction"}],
+                        "relation": {"is-corrected-by": [{"id": "10.1000/corr.1"}]},
+                    },
+                    {
+                        "DOI": "10.1000/corr.notice",
+                        "title": ["Erratum to Clean Paper"],
+                        "author": [{"given": "F", "family": "Six"}],
+                        "issued": {"date-parts": [[2024, 3]]},
+                        "type": "journal-article",
+                        "update-to": [{"DOI": "10.1000/clean.erratum", "type": "erratum"}],
+                    },
+                ]
+            }
+        }
+        seen_urls: list[str] = []
+
+        def fake_fetch(url: str, headers=None, timeout: int = 15) -> bytes:
+            seen_urls.append(url)
+            return json.dumps(payload).encode("utf-8")
+
+        records = sp.search_crossref("test", limit=10, fetcher=fake_fetch)
+        self.assertEqual(len(records), 6)
+        self.assertIn("updated-by", seen_urls[0])
+        self.assertIn("update-to", seen_urls[0])
+        self.assertIn("relation", seen_urls[0])
+
+        by_doi = {r.doi: r for r in records}
+        self.assertTrue(by_doi["10.1000/orig.retracted"].retracted)
+        self.assertTrue(by_doi["10.1000/orig.withdrawn"].retracted)
+        self.assertTrue(by_doi["10.1000/orig.relation"].retracted)
+        self.assertTrue(by_doi["10.1000/ret.notice"].retracted)
+        self.assertFalse(by_doi["10.1000/clean.erratum"].retracted)
+        self.assertFalse(by_doi["10.1000/corr.notice"].retracted)
+
+    def test_exclude_retracted_flag_and_stdout_retracted_prefix(self) -> None:
+        payload = {
+            "results": [
+                {
+                    "id": "https://openalex.org/W1",
+                    "doi": "https://doi.org/10.1000/bad",
+                    "display_name": "Retracted Experiment",
+                    "publication_year": 2024,
+                    "is_retracted": True,
+                    "cited_by_count": 50,
+                    "authorships": [{"author": {"display_name": "Jane Doe"}}],
+                    "primary_location": {"source": {"display_name": "Journal A"}},
+                },
+                {
+                    "id": "https://openalex.org/W2",
+                    "doi": "https://doi.org/10.1000/good",
+                    "display_name": "Solid Study",
+                    "publication_year": 2024,
+                    "is_retracted": False,
+                    "cited_by_count": 20,
+                    "authorships": [{"author": {"display_name": "John Smith"}}],
+                    "primary_location": {"source": {"display_name": "Journal B"}},
+                },
+            ]
+        }
+        raw_bytes = json.dumps(payload).encode("utf-8")
+
+        kept_default = sp.run_search(
+            query="study",
+            sources=["openalex"],
+            limit=5,
+            fetcher=lambda *a, **k: raw_bytes,
+            exclude_retracted=False,
+        )
+        self.assertEqual(len(kept_default["papers"]), 2)
+        retracted_paper = [p for p in kept_default["papers"] if p["retracted"]][0]
+        summary_line = sp.format_paper_summary_line("doe2024retracted", retracted_paper)
+        self.assertIn("[RETRACTED] Retracted Experiment", summary_line)
+
+        filtered = sp.run_search(
+            query="study",
+            sources=["openalex"],
+            limit=5,
+            fetcher=lambda *a, **k: raw_bytes,
+            exclude_retracted=True,
+        )
+        self.assertEqual(len(filtered["papers"]), 1)
+        self.assertEqual(filtered["papers"][0]["title"], "Solid Study")
+        self.assertEqual(filtered["metadata"]["screening"]["excluded_by_retraction"], 1)
+
+    def test_parse_openreview_v2_filters_replies_and_unwraps_fields(self) -> None:
+        payload = json.loads((FIXTURES_DIR / "openreview_sample.json").read_text(encoding="utf-8"))
+        records = sp.parse_openreview_json(payload)
+        # Only the 2 root submissions with non-empty titles should remain (review & empty-title excluded).
+        self.assertEqual(len(records), 2)
+
+        first = records[0]
+        self.assertEqual(first.title, "Grounded Reasoning via Sparse Verification Graphs")
+        self.assertEqual(first.authors, ["Elena Rostova", "Minh Tran"])
+        self.assertEqual(first.venue, "ICLR 2025 Poster")
+        self.assertEqual(first.year, 2025)
+        self.assertEqual(first.month, "Feb.")
+        self.assertEqual(first.url, "https://openreview.net/forum?id=abc123")
+        self.assertEqual(first.pdf_url, "https://openreview.net/pdf/abc123.pdf")
+        self.assertEqual(first.entry_type, "inproceedings")
+        self.assertEqual(first.source, "openreview")
+        self.assertEqual(vr.rank_venue(first.venue), "CORE A*")
+
+        second = records[1]
+        self.assertEqual(second.year, 2024)
+        self.assertEqual(second.entry_type, "misc")
+        # Withdrawn submission must NEVER receive a conference rank.
+        self.assertEqual(vr.rank_venue(second.venue), "None")
+
+    def test_openreview_dict_authors_and_epmc_medline_initials(self) -> None:
+        or_payload = {
+            "notes": [
+                {
+                    "id": "O9vbXuTTqn",
+                    "forum": "O9vbXuTTqn",
+                    "replyto": None,
+                    "pdate": 1765756800000,
+                    "content": {
+                        "title": {"value": "LegalCiteBench"},
+                        "authors": {
+                            "value": [
+                                {"fullname": "Sijia Chen", "username": ""},
+                                {"fullname": "Hang Yin", "username": "~Hang_Yin1"},
+                            ]
+                        },
+                        "venue": {"value": "CoRR 2026"},
+                        "pdf": {"value": "https://arxiv.org/pdf/2605.10186v1"},
+                    },
+                }
+            ]
+        }
+        or_records = sp.parse_openreview_json(or_payload)
+        self.assertEqual(len(or_records), 1)
+        self.assertEqual(or_records[0].authors, ["Sijia Chen", "Hang Yin"])
+        self.assertEqual(or_records[0].arxiv_id, "2605.10186")
+
+        epmc_payload = {
+            "resultList": {
+                "result": [
+                    {
+                        "pmid": "99999",
+                        "title": "Clinical Guide",
+                        "pubYear": "2026",
+                        "authorList": {
+                            "author": [
+                                {
+                                    "fullName": "Borkowski AA",
+                                    "firstName": "AA",
+                                    "lastName": "Borkowski",
+                                    "initials": "AA",
+                                }
+                            ]
+                        },
+                    }
+                ]
+            }
+        }
+        epmc_records = sp.parse_epmc_json(epmc_payload)
+        self.assertEqual(len(epmc_records), 1)
+        self.assertEqual(epmc_records[0].authors, ["A. A. Borkowski"])
+
+    def test_search_openreview_retries_http_429(self) -> None:
+        fixture_bytes = (FIXTURES_DIR / "openreview_sample.json").read_bytes()
+        calls = {"count": 0}
+        sleeps: list[float] = []
+
+        class _FakeResp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return None
+
+            def read(self) -> bytes:
+                return fixture_bytes
+
+        def fake_urlopen(req, timeout=15):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                raise urllib.error.HTTPError(
+                    req.full_url,
+                    429,
+                    "Too Many Requests",
+                    hdrs={"Retry-After": "1"},
+                    fp=io.BytesIO(b""),
+                )
+            return _FakeResp()
+
+        with mock.patch.object(sp.urllib.request, "urlopen", side_effect=fake_urlopen), mock.patch.object(
+            sp.time, "sleep", side_effect=sleeps.append
+        ):
+            records = sp.search_openreview("verification graphs", limit=5, year_from=2025)
+
+        self.assertEqual(calls["count"], 2)
+        self.assertEqual(sleeps, [1.0])
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0].year, 2025)
+
+    def test_epmc_search_uses_core_json_and_extracts_biomedical_metadata(self) -> None:
+        fixture_bytes = (FIXTURES_DIR / "epmc_sample.json").read_bytes()
+        seen_urls: list[str] = []
+
+        def fake_fetch(url: str, headers=None, timeout: int = 15) -> bytes:
+            seen_urls.append(url)
+            return fixture_bytes
+
+        records = sp.search_epmc("oncology citation", limit=5, year_from=2023, min_citations=10, fetcher=fake_fetch)
+        self.assertEqual(len(seen_urls), 1)
+        self.assertIn("resultType=core", seen_urls[0])
+        self.assertIn("format=json", seen_urls[0])
+        # 2020 record filtered by year_from=2023; 2024 (35 cites) & 2023 retracted (18 cites) retained.
+        self.assertEqual(len(records), 2)
+
+        top = records[0]
+        self.assertEqual(top.pmid, "39123456")
+        self.assertEqual(top.pmcid, "PMC11223344")
+        self.assertEqual(top.doi, "10.1038/s41591-024-00001-x")
+        self.assertEqual(top.title, "Clinical LLM Citation Grounding in Oncology")
+        self.assertEqual(top.abstract, "We evaluate clinical citation faithfulness across oncology decision-support benchmarks.")
+        self.assertEqual(top.authors, ["Nadia Patel", "Lukas Weber"])
+        self.assertEqual(top.venue, "Nature Medicine")
+        self.assertEqual(top.issn, "1078-8956")
+        self.assertEqual(top.volume, "30")
+        self.assertEqual(top.number, "4")
+        self.assertEqual(top.pages, "101-112")
+        self.assertEqual(top.month, "Apr.")
+        self.assertTrue(top.is_open_access)
+        self.assertEqual(top.pdf_url, "https://europepmc.org/articles/PMC11223344?pdf=render")
+        self.assertFalse(top.retracted)
+
+        second = records[1]
+        self.assertTrue(second.retracted)
+        self.assertIn("Europe PMC", second.retraction_reason or "")
+
+    def test_parse_sources_keeps_all_default_and_supports_openreview_epmc(self) -> None:
+        self.assertEqual(sp.parse_sources("all"), ["arxiv", "openalex", "crossref"])
+        self.assertEqual(sp.parse_sources("openreview"), ["openreview"])
+        self.assertEqual(sp.parse_sources("epmc"), ["epmc"])
+        self.assertEqual(
+            sp.parse_sources("arxiv, openalex, openreview, epmc"),
+            ["arxiv", "openalex", "openreview", "epmc"],
+        )
+
+    def test_screening_stats_saved_accumulated_and_cleared(self) -> None:
+        or_bytes = (FIXTURES_DIR / "openreview_sample.json").read_bytes()
+        epmc_bytes = (FIXTURES_DIR / "epmc_sample.json").read_bytes()
+
+        def fake_fetch(url: str, headers=None, timeout: int = 15, **kwargs) -> bytes:
+            _ = (headers, timeout, kwargs)
+            if "openreview.net" in url:
+                return or_bytes
+            return epmc_bytes
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "paper-research"
+            with mock.patch.object(sp, "fetch_url", side_effect=fake_fetch), mock.patch.object(
+                sp, "rank_venue", side_effect=lambda venue, *a, **k: vr.conference_ranking(venue)
+            ):
+                rc1 = sp.main(
+                    ["--query", "verification", "--source", "openreview", "--year-from", "2025", "--out-dir", str(out_dir)]
+                )
+                self.assertEqual(rc1, 0)
+                rc2 = sp.main(
+                    [
+                        "--query",
+                        "oncology",
+                        "--source",
+                        "epmc",
+                        "--year-from",
+                        "2023",
+                        "--exclude-retracted",
+                        "--append",
+                        "--out-dir",
+                        str(out_dir),
+                    ]
+                )
+                self.assertEqual(rc2, 0)
+
+            stats_path = out_dir / ".cache" / "screening_stats.json"
+            self.assertTrue(stats_path.exists())
+            stats = json.loads(stats_path.read_text(encoding="utf-8"))
+            self.assertEqual(len(stats["runs"]), 2)
+            totals = stats["screening_totals"]
+            self.assertEqual(totals["identified_by_source"]["openreview"], 2)
+            self.assertEqual(totals["identified_by_source"]["epmc"], 3)
+            self.assertEqual(totals["total_identified"], 5)
+            self.assertEqual(totals["excluded_by_year"], 2)
+            self.assertEqual(totals["excluded_by_retraction"], 1)
+            self.assertEqual(totals["retained_after_search"], 2)
+
+            self.assertEqual(sp.main(["--clear-cache", "--out-dir", str(out_dir)]), 0)
+            self.assertFalse(stats_path.exists())
+
+    def test_doctor_probes_all_five_free_sources(self) -> None:
+        class FakeResponse:
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return None
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(
+            sp.urllib.request, "urlopen", return_value=FakeResponse()
+        ):
+            checks = sp.run_doctor(Path(tmp))
+        names = [name for name, _, _ in checks]
+        for expected in ("arXiv", "OpenAlex", "Crossref", "OpenReview", "Europe PMC"):
+            self.assertIn(expected, names)
+
+
 if __name__ == "__main__":
     unittest.main()

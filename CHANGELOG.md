@@ -2,6 +2,21 @@
 
 All notable changes to this project are documented here.
 
+## [1.1.1] - 2026-12-18
+
+### Added
+- Retracted paper and retraction-notice detection across OpenAlex (`is_retracted`), Crossref (`updated-by`, `relation.is-retracted-by`, `update-to`, excluding normal errata/corrections), and Europe PMC (`pubTypeList`), with `[RETRACTED]` prefixes in stdout/matrix, `% [RETRACTED]` persistence in `references.bib`, optional `--exclude-retracted`, and blocking `[CRITICAL WARNING]` enforcement (exit code `1`) in `--verify-draft`.
+- Expanded free keyless academic sources: OpenReview API v2 (`--source openreview`, unwrapping `{"value": ...}` fields, root-submission filtering with `replyto is None`, HTTP 429 retry/backoff) and Europe PMC REST API (`--source epmc`, `resultType=core&format=json`, PMID/PMCID/DOI/OA metadata), while keeping `--source all` fast on `arxiv,openalex,crossref`.
+- Structured PRISMA 2020 screening telemetry in `.cache/screening_stats.json` and `build_bib.py --export-prisma` exporting `paper-research/prisma_summary.md` (summary table + ASCII flow diagram, `--lang vi|en|auto`, with `research_log.md` fallback).
+- On-demand academic peer-review & rebuttal checklist in `references/reviewer_rubric.md` with a 1-line pointer in `SKILL.md` (75 lines total).
+- `CITATION.cff` (CFF 1.2.0) for native GitHub *"Cite this repository"* support and `npx skills add justluan1/paper-research` ecosystem install documentation.
+- Expanded deterministic offline fixtures (`openreview_sample.json`, `epmc_sample.json`) and unit test suite (74/74 passing).
+
+### Fixed
+- Prevent non-accepted/withdrawn OpenReview submissions from matching static CORE conference rankings in `scripts/_venue_rank.py`.
+- Resolve `fetch_url` `sleep_fn` dynamically at call time so retry/backoff tests remain fully deterministic and instantaneous.
+- Include `ISSN`, `updated-by`, `update-to`, and `relation` in Crossref `select=` queries and `is_retracted` in OpenAlex `select=` queries.
+
 ## [1.1.0] - 2026-12-18
 
 ### Fixed

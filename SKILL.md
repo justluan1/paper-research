@@ -2,11 +2,11 @@
 name: paper-research
 description: >-
   End-to-end academic research workflow for novelty checking, multi-source real paper
-  discovery (arXiv, OpenAlex, Crossref + OpenAlex snowballing), deduplicated BibTeX/RIS,
-  IEEE-style references, and literature matrix maintenance inside paper-research/, plus
-  citation-verified paper drafting. Use when the user wants to check idea novelty, run a
-  literature review, export BibTeX/Zotero RIS, or draft academic sections without
-  hallucinated citations.
+  discovery (arXiv, OpenAlex, Crossref, plus optional OpenReview & Europe PMC and OpenAlex
+  snowballing), retracted-paper detection, deduplicated BibTeX/RIS, PRISMA 2020 export,
+  IEEE/APA/ACM references, literature matrix maintenance inside paper-research/, and
+  citation-verified paper drafting/review. Use when the user wants to check idea novelty,
+  run a literature review, export BibTeX/RIS/PRISMA, critique a draft, or write a rebuttal.
 ---
 
 # Paper Research Skill
@@ -15,6 +15,7 @@ Run evidence-grounded academic research inside a single `paper-research/` folder
 
 - Scripts: [search_papers.py](./scripts/search_papers.py) · [build_bib.py](./scripts/build_bib.py)
 - References (load on demand): [paper_outline.md](./references/paper_outline.md) (Phase 3–4) · [benchmark_insights.md](./references/benchmark_insights.md) (design rationale)
+- Peer review & rebuttal (load on demand): read [reviewer_rubric.md](./references/reviewer_rubric.md) when asked to review/critique a draft, simulate Reviewer 2, or write a rebuttal.
 
 ## Output Layout & Anti-Sprawl Rule (`paper-research/`)
 
@@ -23,6 +24,7 @@ paper-research/
 ├── literature_matrix.md   # 13 cols: metadata, Rank / Quartile, Source Scope, citations, notes
 ├── references.bib         # Deduplicated, LaTeX-escaped BibTeX (canonical English)
 ├── papers.ris             # Optional Zotero RIS export (--export-ris)
+├── prisma_summary.md      # Optional PRISMA 2020 summary & ASCII flow (--export-prisma)
 ├── novelty_report.md      # Single novelty/gap report (update/overwrite in place; NO extra .md reports)
 ├── research_log.md        # Auto-appended search log (Timestamp | Query | Year | Tag | Sources | Kept)
 ├── drafts/                # Create files ONLY when user explicitly asks to draft a section/paragraph
@@ -34,7 +36,7 @@ paper-research/
 ## Non-Negotiable Guardrails
 
 1. **Silent Parameter Inference (Natural Prompt First):** Users should speak naturally (e.g. *"Find papers related to this topic"*). Never require CLI flags, tags, years, or filenames: silently infer 2–4 academic queries from the prompt and active project context, pick a sensible `--year-from` and short `--tag`, run into `paper-research/`, deduplicate, and update `references.bib` + `literature_matrix.md` automatically.
-2. **Zero Fabrication & Closed-World Citations:** Never invent titles, authors, years, venues, DOIs, vol/no/pp, or metrics. Every `\cite{...}` / `[@key]` MUST exist in `paper-research/references.bib`. Report API `error`/`empty` honestly.
+2. **Zero Fabrication & Closed-World Citations:** Never invent titles, authors, years, venues, DOIs, vol/no/pp, or metrics. Every `\cite{...}` / `[@key]` MUST exist in `paper-research/references.bib`. Never cite `[RETRACTED]` papers as primary evidence (`--verify-draft` fails on missing or retracted keys). Report API `error`/`empty` honestly.
 3. **Source Scope (`abstract-only` / `pdf-ready` / `full-text`):** Default is `abstract-only`; downloading a PDF sets `pdf-ready`; arXiv HTML5 extraction or confirmed reading sets `full-text`. For `abstract-only` papers, discuss only **topic, scope, and high-level approach** — never extrapolate experimental numbers or ablations.
 4. **Verified Venue Ranking:** Use `Q1`–`Q4` or `CORE A*`–`CORE C` only when the lookup verifies it; use `None` for arXiv preprints and every unknown or unverified venue. Never infer rankings.
 5. **Citation Style:** References support IEEE (default), APA, or ACM. Include one synchronized reference line in matrix, reports, drafts, and chat:
@@ -54,13 +56,13 @@ Decompose the idea into 2–4 English queries and run `search_papers.py` (use `-
 python "<SKILL_DIR>/scripts/search_papers.py" --query "<query>" --source all --limit 10 --year-from 2021 --min-citations 5 --tag "<topic-tag>" --out-dir paper-research
 python "<SKILL_DIR>/scripts/search_papers.py" --snowball "<doi_or_openalex_id>" --limit 10 --tag "<topic-tag>" --append --out-dir paper-research
 ```
-Optional: `--fetch-fulltext`, `--fetch-pdf`, `--cache-ttl <days>`, `--clear-cache`, and `--doctor`. `--snowball` accepts DOI, OpenAlex ID, or arXiv ID. PDF downloads become `pdf-ready`; inspect them with IDE file tools before treating them as read. All code uses Python stdlib only.
+Optional: `--source openreview` / `--source epmc` (or comma-separated with core sources), `--exclude-retracted`, `--fetch-fulltext`, `--fetch-pdf`, `--cache-ttl <days>`, `--clear-cache`, and `--doctor`. `--snowball` accepts DOI, OpenAlex ID, or arXiv ID. PDF downloads become `pdf-ready`; inspect them before treating them as read. All code uses Python stdlib only.
 
 ### Phase 2 — Dedupe, BibTeX & Matrix (Advanced flags on user request)
 ```bash
 python "<SKILL_DIR>/scripts/build_bib.py" --out-dir paper-research --lang <vi|en|auto>
 ```
-- Optional: `--export-ris`, `--check-links`, `--style ieee|apa|acm`, `--verify-draft`, and `--prune-bib <draft>` (submission bibliography). Unverified ranks must remain `None`.
+- Optional: `--export-ris`, `--export-prisma`, `--check-links`, `--style ieee|apa|acm`, `--verify-draft`, and `--prune-bib <draft>` (submission bibliography). Unverified ranks must remain `None`.
 - Incremental re-runs preserve `cite_key`, `Source Scope`, `Topic/Tag`, and analytical notes. Populate the 3 analytical columns in `paper-research/literature_matrix.md` from `.cache/search_results.json`.
 
 ### Phase 3 — Novelty & Gap Report (Single File)
