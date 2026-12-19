@@ -359,7 +359,6 @@ paper-research/
 ├── SKILL.md                          # Định nghĩa skill gọn 77 dòng (Antigravity / Claude / Codex / Cursor)
 ├── README.md                         # Tài liệu tiếng Anh (mặc định)
 ├── README.vi.md                      # Tài liệu tiếng Việt
-├── CITATION.cff                      # Metadata chuẩn CFF 1.2.0 cho nút "Cite this repository" trên GitHub
 ├── CHANGELOG.md                      # Lịch sử phiên bản
 ├── CONTRIBUTING.md                   # Quy tắc zero-dependency và test offline
 ├── install.ps1                       # Script cài đặt 1 dòng cho Windows PowerShell
@@ -393,8 +392,6 @@ paper-research/
 
 ---
 
-## Trích dẫn & Giấy phép
-
-Nếu bạn sử dụng `paper-research` trong đề tài nghiên cứu hoặc systematic review, hãy dùng nút **"Cite this repository"** trên GitHub được cấu hình sẵn trong [CITATION.cff](./CITATION.cff).
+## Giấy phép
 
 Phát hành theo giấy phép [MIT License](./LICENSE).

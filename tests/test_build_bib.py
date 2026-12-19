@@ -937,7 +937,7 @@ class TestV111BuildBibFeatures(unittest.TestCase):
             self.assertIn("arxiv: 3, openalex: 4", prisma_text)
             self.assertIn("`full-text`: 1, `pdf-ready`: 0, `abstract-only`: 1", prisma_text)
 
-    def test_skill_md_under_85_lines_rubric_and_citation_cff(self) -> None:
+    def test_skill_md_under_85_lines_and_rubric(self) -> None:
         skill_text = (REPO_ROOT / "SKILL.md").read_text(encoding="utf-8")
         skill_lines = skill_text.splitlines()
         self.assertLess(len(skill_lines), 85)
@@ -948,13 +948,6 @@ class TestV111BuildBibFeatures(unittest.TestCase):
         rubric_text = rubric_path.read_text(encoding="utf-8")
         self.assertIn("Rebuttal", rubric_text)
         self.assertIn("Ablation", rubric_text)
-
-        cff_path = REPO_ROOT / "CITATION.cff"
-        self.assertTrue(cff_path.exists())
-        cff_text = cff_path.read_text(encoding="utf-8")
-        self.assertIn("cff-version: 1.2.0", cff_text)
-        self.assertIn('version: "1.1.2"', cff_text)
-        self.assertIn("justluan1", cff_text)
 
 
 class TestV112NotesAndAbstractStates(unittest.TestCase):

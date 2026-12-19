@@ -359,7 +359,6 @@ paper-research/
 ├── SKILL.md                          # Lean 77-line Agent Skill manifest (Antigravity / Claude / Codex / Cursor)
 ├── README.md                         # English documentation (default)
 ├── README.vi.md                      # Vietnamese documentation (Tiếng Việt)
-├── CITATION.cff                      # CFF 1.2.0 metadata for GitHub "Cite this repository"
 ├── CHANGELOG.md                      # Version history
 ├── CONTRIBUTING.md                   # Zero-dependency and offline-test requirements
 ├── install.ps1                       # One-line Windows PowerShell installer
@@ -393,8 +392,6 @@ paper-research/
 
 ---
 
-## Citation & License
-
-If you use `paper-research` in an academic project or systematic review, use GitHub's **"Cite this repository"** button powered by [CITATION.cff](./CITATION.cff).
+## License
 
 Released under the [MIT License](./LICENSE).
