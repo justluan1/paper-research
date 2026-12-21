@@ -64,7 +64,7 @@ Optional: `--source openreview` / `--source epmc` (or comma-separated with core 
 python "<SKILL_DIR>/scripts/build_bib.py" --out-dir paper-research --topic "<topic-slug>" --lang <vi|en|auto>
 python "<SKILL_DIR>/scripts/build_bib.py" --out-dir paper-research --topic "<topic-slug>" --notes-json "paper-research/<topic-slug>/.cache/notes_batch.json" --lang <vi|en|auto>
 ```
-- **Enriched matrix & optional flags:** `literature_matrix.md` auto-populates real abstract snippets (never leaving `Chưa phân tích` when abstracts exist). For deep surveys, override with `--notes-json` (`{cite_key: {method, limitations, relevance}}`); keep `[Inferred: Title + Snippet]` / `[NEEDS FULL-TEXT CHECK]` on `<250`-char snippets.
+- **Enriched matrix & language lock:** Always pass `--lang vi` for Vietnamese prompts and `--lang en` for English prompts (CLI default is `en`). `literature_matrix.md` auto-populates real abstract snippets; run `--notes-json` (`{cite_key: {method, limitations, relevance}}`) to fill every remaining unanalyzed row before replying, keeping `[Inferred: Title + Snippet]` / `[NEEDS FULL-TEXT CHECK]` on `<250`-char snippets.
 - Optional: `--no-matrix`, `--export-matrix`, `--export-ris`, `--export-csv`, `--export-prisma`, `--check-links`, `--style ieee|apa|acm`, `--verify-draft`, and `--prune-bib <draft>`.
 
 ### Phase 3 — Two Modes: Quick Search vs. Novelty / Deep Survey

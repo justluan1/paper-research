@@ -351,8 +351,10 @@ class TestBuildBibCore(unittest.TestCase):
             self.assertEqual(rc_vi, 0)
             matrix_path = out_dir / "literature_matrix.md"
             vi_text = matrix_path.read_text(encoding="utf-8")
-            self.assertIn("# Ma trận Tổng quan Tài liệu (Literature Matrix)", vi_text)
-            self.assertIn("| Nguồn & Chỉ số | DOI/URL | Source Scope | Chủ đề / Tag | Tóm tắt / Ghi chú |", vi_text)
+            self.assertIn("# Ma trận Tổng quan Tài liệu", vi_text)
+            self.assertNotIn("(Literature Matrix)", vi_text)
+            self.assertIn("| Nguồn & Chỉ số | DOI/URL | Phạm vi nguồn | Chủ đề / Nhãn | Tóm tắt / Ghi chú |", vi_text)
+            self.assertNotIn("(Title)", vi_text)
             self.assertNotIn("_Chưa phân tích_", vi_text)
             self.assertIn("We propose an end-to-end citation_verification pipeline", vi_text)
             # Original English title & BibTeX/RIS remain canonical.
@@ -373,11 +375,12 @@ class TestBuildBibCore(unittest.TestCase):
                     vi_lines[idx] = "|".join(parts)
             matrix_path.write_text("\n".join(vi_lines) + "\n", encoding="utf-8")
 
-            # 2. Re-run with --lang auto preserves existing Vietnamese matrix + notes.
-            rc_auto = bb.main(["--out-dir", str(out_dir)])
+            # 2. Re-run with explicit --lang auto preserves existing Vietnamese matrix + notes.
+            rc_auto = bb.main(["--out-dir", str(out_dir), "--lang", "auto"])
             self.assertEqual(rc_auto, 0)
             auto_text = matrix_path.read_text(encoding="utf-8")
-            self.assertIn("# Ma trận Tổng quan Tài liệu (Literature Matrix)", auto_text)
+            self.assertIn("# Ma trận Tổng quan Tài liệu", auto_text)
+            self.assertNotIn("(Literature Matrix)", auto_text)
             garcia_auto = [ln for ln in auto_text.splitlines() if "`garcia2024retrieval`" in ln][0]
             self.assertIn("| `full-text` |", garcia_auto)
             self.assertIn("Kiểm chứng trích dẫn RAG", garcia_auto)
@@ -1457,9 +1460,20 @@ class TestV112NotesAndAbstractStates(unittest.TestCase):
 
             self.assertEqual(bb.main(["--out-dir", str(out_dir), "--lang", "vi", "--export-prisma"]), 0)
             vi_prisma = (out_dir / "prisma_summary.md").read_text(encoding="utf-8")
-            self.assertIn("Identification (CSDL)", vi_prisma)
-            self.assertIn("Identification (Khác)", vi_prisma)
-            self.assertIn("Bài mới duy nhất nhờ snowballing | 1 |", vi_prisma)
+            self.assertIn("Định danh (CSDL)", vi_prisma)
+            self.assertIn("Định danh (Khác)", vi_prisma)
+            self.assertIn("ĐỊNH DANH (CSDL)", vi_prisma)
+            self.assertIn("SÀNG LỌC:", vi_prisma)
+            self.assertIn("GIỮ LẠI:", vi_prisma)
+            self.assertNotIn("IDENTIFICATION", vi_prisma)
+            self.assertNotIn("Duplicates removed", vi_prisma)
+            self.assertNotIn("SCREENING:", vi_prisma)
+            self.assertNotIn("INCLUDED:", vi_prisma)
+            self.assertIn("Bài mới duy nhất nhờ lần trích dẫn | 1 |", vi_prisma)
+
+            # Strict --lang en purity check: zero Vietnamese diacritics or placeholders.
+            self.assertIsNone(bb.VIETNAMESE_DIACRITIC_RE.search(en_prisma))
+            self.assertNotIn("Chưa phân tích", en_prisma)
 
     def test_export_csv_bom_unicode_escaping_formula_guard_and_retracted(self) -> None:
         import csv as _csv

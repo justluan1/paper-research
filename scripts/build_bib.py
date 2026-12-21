@@ -65,14 +65,14 @@ MATRIX_HEADER_EN = (
     "Topic/Tag | Summary / Notes |"
 )
 MATRIX_HEADER_VI = (
-    "| Cite Key | Tiêu đề gốc (Title) | Tác giả (Năm) | Nguồn & Chỉ số | "
-    "DOI/URL | Source Scope | Chủ đề / Tag | Tóm tắt / Ghi chú |"
+    "| Mã trích dẫn | Tiêu đề gốc | Tác giả (Năm) | Nguồn & Chỉ số | "
+    "DOI/URL | Phạm vi nguồn | Chủ đề / Nhãn | Tóm tắt / Ghi chú |"
 )
 MATRIX_HEADER = MATRIX_HEADER_EN
 MATRIX_SEPARATOR = (
     "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |"
 )
-DEFAULT_PLACEHOLDER_EN = "_TBD_"
+DEFAULT_PLACEHOLDER_EN = "_Not analyzed yet_"
 DEFAULT_PLACEHOLDER_VI = "_Chưa phân tích_"
 DEFAULT_PLACEHOLDER = DEFAULT_PLACEHOLDER_EN
 NO_ABSTRACT_PLACEHOLDER_EN = "_No open abstract from API (title/metadata only)_"
@@ -81,10 +81,51 @@ SHORT_ABSTRACT_THRESHOLD = 250
 SHORT_ABSTRACT_PREFIX = "[Inferred: Title + Snippet]"
 NEEDS_FULLTEXT_TAG = "[NEEDS FULL-TEXT CHECK]"
 UNTOUCHED_PLACEHOLDERS = {
+    "_TBD_",
     DEFAULT_PLACEHOLDER_EN,
     DEFAULT_PLACEHOLDER_VI,
     NO_ABSTRACT_PLACEHOLDER_EN,
     NO_ABSTRACT_PLACEHOLDER_VI,
+}
+LANG_LABELS: dict[str, dict[str, str]] = {
+    "en": {
+        "matrix_heading": "# Literature Matrix",
+        "matrix_header": MATRIX_HEADER_EN,
+        "matrix_note": (
+            "> Auto-maintained by `scripts/build_bib.py` (compact 8 columns). `Venue & Metrics` shows only "
+            "verified CORE 2023 conference ranks or real OpenAlex journal metrics (`2yr-IF`, `h-index`). "
+            "`Summary / Notes` auto-populates from real abstracts and preserves structured `--notes-json` notes."
+        ),
+        "placeholder": DEFAULT_PLACEHOLDER_EN,
+        "no_abstract": NO_ABSTRACT_PLACEHOLDER_EN,
+        "method_lbl": "Method",
+        "limits_lbl": "Limits",
+        "relevance_lbl": "Relevance",
+        "prisma_heading": "# PRISMA 2020 Systematic Review Flow Summary",
+        "prisma_heading_hybrid": "# PRISMA 2020 Systematic Review Flow Summary (Hybrid Search)",
+        "prisma_diagram_heading": "## PRISMA 2020 Flow Diagram (ASCII)",
+        "no_source_data": "No database counts recorded",
+        "none_recorded": "  - (none recorded)",
+    },
+    "vi": {
+        "matrix_heading": "# Ma trận Tổng quan Tài liệu",
+        "matrix_header": MATRIX_HEADER_VI,
+        "matrix_note": (
+            "> Được cập nhật tự động bởi `scripts/build_bib.py` (8 cột gọn). Cột `Nguồn & Chỉ số` chỉ hiển thị "
+            "xếp hạng CORE 2023 hoặc chỉ số OpenAlex thật (`2yr-IF`, `h-index`). Cột `Tóm tắt / Ghi chú` tự động "
+            "trích từ abstract thật và ưu tiên ghi chú sâu từ `--notes-json` / `.cache/analysis_notes.json`."
+        ),
+        "placeholder": DEFAULT_PLACEHOLDER_VI,
+        "no_abstract": NO_ABSTRACT_PLACEHOLDER_VI,
+        "method_lbl": "Phương pháp",
+        "limits_lbl": "Hạn chế",
+        "relevance_lbl": "Liên quan",
+        "prisma_heading": "# Tổng hợp Sàng lọc PRISMA 2020",
+        "prisma_heading_hybrid": "# Tổng hợp Sàng lọc PRISMA 2020 (Tìm kiếm lai)",
+        "prisma_diagram_heading": "## Sơ đồ Luồng PRISMA 2020 (ASCII)",
+        "no_source_data": "Chưa có dữ liệu nguồn",
+        "none_recorded": "  - (chưa ghi nhận)",
+    },
 }
 VALID_SOURCE_SCOPES = {"full-text", "pdf-ready", "abstract-only"}
 DEFAULT_SOURCE_SCOPE = "abstract-only"
@@ -1285,7 +1326,12 @@ def detect_matrix_language(matrix_path: Path) -> str | None:
     if not matrix_path.exists():
         return None
     head = matrix_path.read_text(encoding="utf-8")[:400]
-    if "Ma trận Tổng quan Tài liệu" in head or "Tóm tắt / Ghi chú" in head or "Phương pháp / Đóng góp" in head:
+    if (
+        "Ma trận Tổng quan Tài liệu" in head
+        or "Tóm tắt / Ghi chú" in head
+        or "Phương pháp / Đóng góp" in head
+        or "Mã trích dẫn" in head
+    ):
         return "vi"
     if "# Literature Matrix" in head or "Summary / Notes" in head or "Method/Contribution" in head:
         return "en"
@@ -1333,23 +1379,12 @@ def render_literature_matrix(
     preserved = existing_notes or {}
     cached_notes = analysis_notes or {}
     is_vi = lang == "vi"
-    heading = "# Ma trận Tổng quan Tài liệu (Literature Matrix)" if is_vi else "# Literature Matrix"
-    note_line = (
-        (
-            "> Được cập nhật tự động bởi `scripts/build_bib.py` (8 cột gọn). Cột `Nguồn & Chỉ số` chỉ hiển thị "
-            "xếp hạng CORE 2023 hoặc chỉ số OpenAlex thật (`2yr-IF`, `h-index`). Cột `Tóm tắt / Ghi chú` tự động "
-            "trích từ abstract thật và ưu tiên ghi chú sâu từ `--notes-json` / `.cache/analysis_notes.json`."
-        )
-        if is_vi
-        else (
-            "> Auto-maintained by `scripts/build_bib.py` (compact 8 columns). `Venue & Metrics` shows only "
-            "verified CORE 2023 conference ranks or real OpenAlex journal metrics (`2yr-IF`, `h-index`). "
-            "`Summary / Notes` auto-populates from real abstracts and preserves structured `--notes-json` notes."
-        )
-    )
-    header = MATRIX_HEADER_VI if is_vi else MATRIX_HEADER_EN
-    placeholder = DEFAULT_PLACEHOLDER_VI if is_vi else DEFAULT_PLACEHOLDER_EN
-    no_abstract_placeholder = NO_ABSTRACT_PLACEHOLDER_VI if is_vi else NO_ABSTRACT_PLACEHOLDER_EN
+    labels = LANG_LABELS["vi"] if is_vi else LANG_LABELS["en"]
+    heading = labels["matrix_heading"]
+    note_line = labels["matrix_note"]
+    header = labels["matrix_header"]
+    placeholder = labels["placeholder"]
+    no_abstract_placeholder = labels["no_abstract"]
 
     lines = [
         heading,
@@ -2332,12 +2367,9 @@ def render_prisma_summary(stats: dict[str, Any], lang: str = "en") -> str:
     telemetry_src = str(stats.get("telemetry_source") or ".cache/screening_stats.json")
     updated_at = str(stats.get("updated_at") or "")
 
+    labels = LANG_LABELS["vi"] if is_vi else LANG_LABELS["en"]
     if is_vi:
-        heading = (
-            "# Tổng hợp Sàng lọc PRISMA 2020 (Hybrid Search Summary)"
-            if has_snowball
-            else "# Tổng hợp Sàng lọc PRISMA 2020 (PRISMA 2020 Summary)"
-        )
+        heading = labels["prisma_heading_hybrid"] if has_snowball else labels["prisma_heading"]
         meta_line = (
             f"> **Nguồn thống kê:** `{telemetry_src}` · **Cập nhật (UTC):** `{updated_at}` · "
             f"**Số lượt truy vấn:** `{stats.get('run_count', 0)}`"
@@ -2346,42 +2378,38 @@ def render_prisma_summary(stats: dict[str, Any], lang: str = "en") -> str:
             table_lines = [
                 "| Giai đoạn PRISMA | Nhánh / Chỉ số | Số lượng | Chi tiết |",
                 "| :--- | :--- | :---: | :--- |",
-                f"| **Identification (CSDL)** | Bản ghi từ tìm kiếm từ khóa / protocol | {proto_id} | {proto_breakdown} |",
-                f"| **Identification (Khác)** | Lần trích dẫn / Snowballing ({snow_seeds} seed) | {snow_id} | {snow_breakdown}; tầng: {hop_summary} |",
-                f"| **Identification (Khác)** | Trùng với tập protocol search (overlap) | {snow_overlap} | Đã xuất hiện ở nhánh CSDL (không đếm trùng) |",
-                f"| **Identification (Khác)** | Bài mới duy nhất nhờ snowballing | {snow_unique} | Chỉ tìm được qua chuỗi trích dẫn |",
-                f"| **Identification (Tổng)** | Tổng bản ghi định danh (không đếm trùng khi cộng gộp) | {total_id} | Protocol: {proto_id} + Snowball: {snow_id} |",
+                f"| **Định danh (CSDL)** | Bản ghi từ tìm kiếm từ khóa | {proto_id} | {proto_breakdown} |",
+                f"| **Định danh (Khác)** | Lần trích dẫn / snowball ({snow_seeds} hạt giống) | {snow_id} | {snow_breakdown}; tầng: {hop_summary} |",
+                f"| **Định danh (Khác)** | Trùng với tập tìm kiếm từ khóa | {snow_overlap} | Đã có ở nhánh CSDL (không đếm trùng) |",
+                f"| **Định danh (Khác)** | Bài mới duy nhất nhờ lần trích dẫn | {snow_unique} | Chỉ tìm được qua chuỗi trích dẫn |",
+                f"| **Định danh (Tổng)** | Tổng bản ghi định danh | {total_id} | CSDL: {proto_id} + Trích dẫn: {snow_id} |",
             ]
         else:
             table_lines = [
                 "| Giai đoạn PRISMA | Chỉ số | Số lượng | Chi tiết |",
                 "| :--- | :--- | :---: | :--- |",
-                f"| **Identification** | Bản ghi thu thập từ các cơ sở dữ liệu | {total_id} | {proto_breakdown} |",
+                f"| **Định danh** | Bản ghi thu thập từ các cơ sở dữ liệu | {total_id} | {proto_breakdown} |",
             ]
         table_lines.extend([
-            f"| **Identification** | Bản ghi trùng lặp đã loại bỏ | {dups} | Khử trùng lặp theo DOI / arXiv ID / tiêu đề chuẩn hóa |",
-            f"| **Screening** | Bản ghi đưa vào sàng lọc | {screened} | Sau khi loại bỏ bản ghi trùng lặp |",
-            f"| **Screening** | Loại theo bộ lọc năm (`--year-from`) | {ex_year} | Dưới mốc năm công bố yêu cầu |",
-            f"| **Screening** | Loại theo ngưỡng trích dẫn (`--min-citations`) | {ex_cite} | Dưới ngưỡng số trích dẫn tối thiểu |",
-            f"| **Screening** | Loại do bị rút bài (`--exclude-retracted`) | {ex_ret} | Bài đã rút hoặc thông báo rút bài |",
-            f"| **Screening** | Loại do giới hạn xếp hạng BM25 / `--limit` | {ex_lim} | Ngoài top giới hạn truy vấn |",
-            f"| **Included** | **Tổng tài liệu giữ lại trong thư mục** | **{included}** | `full-text`: {ft_cnt}, `pdf-ready`: {pdf_cnt}, `abstract-only`: {abs_cnt} |",
+            f"| **Định danh** | Bản ghi trùng lặp đã loại bỏ | {dups} | Khử trùng lặp theo DOI / arXiv ID / tiêu đề chuẩn hóa |",
+            f"| **Sàng lọc** | Bản ghi đưa vào sàng lọc | {screened} | Sau khi loại bỏ bản ghi trùng lặp |",
+            f"| **Sàng lọc** | Loại theo bộ lọc năm (`--year-from`) | {ex_year} | Dưới mốc năm công bố yêu cầu |",
+            f"| **Sàng lọc** | Loại theo ngưỡng trích dẫn (`--min-citations`) | {ex_cite} | Dưới ngưỡng số trích dẫn tối thiểu |",
+            f"| **Sàng lọc** | Loại do bị rút bài (`--exclude-retracted`) | {ex_ret} | Bài đã rút hoặc thông báo rút bài |",
+            f"| **Sàng lọc** | Loại do giới hạn xếp hạng BM25 / `--limit` | {ex_lim} | Ngoài top giới hạn truy vấn |",
+            f"| **Giữ lại** | **Tổng tài liệu giữ lại trong thư mục** | **{included}** | `full-text`: {ft_cnt}, `pdf-ready`: {pdf_cnt}, `abstract-only`: {abs_cnt} |",
         ])
         if preexisting > 0:
             table_lines.append(
-                f"| **Included** | Tài liệu kế thừa từ `references.bib` trước đó | +{preexisting} | Bảo toàn khi cập nhật cộng dồn |"
+                f"| **Giữ lại** | Tài liệu kế thừa từ `references.bib` trước đó | +{preexisting} | Bảo toàn khi cập nhật cộng dồn |"
             )
         if retracted_flagged > 0:
             table_lines.append(
-                f"| **Integrity** | Tài liệu giữ lại có gắn cờ `[RETRACTED]` | {retracted_flagged} | Bị chặn tự động bởi `--verify-draft` |"
+                f"| **Kiểm định** | Tài liệu giữ lại có gắn cờ `[RETRACTED]` | {retracted_flagged} | Bị chặn tự động bởi `--verify-draft` |"
             )
-        diagram_heading = "## Sơ đồ Luồng PRISMA 2020 (ASCII)"
+        diagram_heading = labels["prisma_diagram_heading"]
     else:
-        heading = (
-            "# PRISMA 2020 Systematic Review Flow Summary (Hybrid Search)"
-            if has_snowball
-            else "# PRISMA 2020 Systematic Review Flow Summary"
-        )
+        heading = labels["prisma_heading_hybrid"] if has_snowball else labels["prisma_heading"]
         meta_line = (
             f"> **Telemetry Source:** `{telemetry_src}` · **Updated (UTC):** `{updated_at}` · "
             f"**Search Runs:** `{stats.get('run_count', 0)}`"
@@ -2419,54 +2447,99 @@ def render_prisma_summary(stats: dict[str, Any], lang: str = "en") -> str:
             table_lines.append(
                 f"| **Integrity** | Included records flagged `[RETRACTED]` | {retracted_flagged} | Blocked automatically by `--verify-draft` |"
             )
-        diagram_heading = "## PRISMA 2020 Flow Diagram (ASCII)"
+        diagram_heading = labels["prisma_diagram_heading"]
 
-    db_lines = [f"  - {src}: n = {cnt}" for src, cnt in sorted(proto_by_source.items())] or ["  - (none recorded)"]
-    if has_snowball:
-        snow_lines = [
-            f"  - Seeds: {snow_seeds} | {snow_breakdown}",
-            f"  - By hop: {hop_summary}",
-            f"  - Overlap w/ databases: n = {snow_overlap} | Unique snowball: n = {snow_unique}",
-        ]
-        id_block = [
-            "+-------------------------------+   +-------------------------------+",
-            "| IDENTIFICATION (Databases)    |   | IDENTIFICATION (Other/Cite)   |",
-            f"|   Protocol search (n = {proto_id:<5}) |   |   Snowballing (n = {snow_id:<5})       |",
-            "+-------------------------------+   +-------------------------------+",
-            *db_lines,
-            *snow_lines,
-            f"                 Total identified = {total_id} (deduped across branches)",
+    db_lines = [f"  - {src}: n = {cnt}" for src, cnt in sorted(proto_by_source.items())] or [labels["none_recorded"]]
+    if is_vi:
+        if has_snowball:
+            snow_lines = [
+                f"  - Hạt giống: {snow_seeds} | {snow_breakdown}",
+                f"  - Theo tầng: {hop_summary}",
+                f"  - Trùng với CSDL: n = {snow_overlap} | Mới từ trích dẫn: n = {snow_unique}",
+            ]
+            id_block = [
+                "+-------------------------------+   +-------------------------------+",
+                "| ĐỊNH DANH (CSDL)              |   | ĐỊNH DANH (Trích dẫn)         |",
+                f"|   Từ khóa (n = {proto_id:<5})         |   |   Snowball (n = {snow_id:<5})          |",
+                "+-------------------------------+   +-------------------------------+",
+                *db_lines,
+                *snow_lines,
+                f"                 Tổng định danh = {total_id} (không đếm trùng)",
+            ]
+        else:
+            id_block = [
+                "+------------------------------------------------------------------+",
+                f"| ĐỊNH DANH: Bản ghi từ cơ sở dữ liệu (n = {total_id:<6})                 |",
+                "+------------------------------------------------------------------+",
+                *db_lines,
+            ]
+        ascii_lines = [
+            "```text",
+            *id_block,
+            "                                 |",
+            f"                                 +---> Trùng lặp đã loại (n = {dups})",
+            "                                 v",
+            "+------------------------------------------------------------------+",
+            f"| SÀNG LỌC: Bản ghi đưa vào sàng lọc (n = {screened:<6})                 |",
+            "+------------------------------------------------------------------+",
+            "                                 |",
+            f"                                 +---> Bản ghi loại bỏ (n = {total_ex})",
+            f"                                 |       - Lọc năm: {ex_year}",
+            f"                                 |       - Lọc trích dẫn: {ex_cite}",
+            f"                                 |       - Lọc rút bài: {ex_ret}",
+            f"                                 |       - Giới hạn xếp hạng: {ex_lim}",
+            "                                 v",
+            "+------------------------------------------------------------------+",
+            f"| GIỮ LẠI: Tổng tài liệu giữ lại (n = {included:<6})                     |",
+            f"|   full-text: {ft_cnt:<4} | pdf-ready: {pdf_cnt:<4} | abstract-only: {abs_cnt:<4}        |",
+            "+------------------------------------------------------------------+",
+            "```",
         ]
     else:
-        id_block = [
+        if has_snowball:
+            snow_lines = [
+                f"  - Seeds: {snow_seeds} | {snow_breakdown}",
+                f"  - By hop: {hop_summary}",
+                f"  - Overlap w/ databases: n = {snow_overlap} | Unique snowball: n = {snow_unique}",
+            ]
+            id_block = [
+                "+-------------------------------+   +-------------------------------+",
+                "| IDENTIFICATION (Databases)    |   | IDENTIFICATION (Other/Cite)   |",
+                f"|   Protocol search (n = {proto_id:<5}) |   |   Snowballing (n = {snow_id:<5})       |",
+                "+-------------------------------+   +-------------------------------+",
+                *db_lines,
+                *snow_lines,
+                f"                 Total identified = {total_id} (deduped across branches)",
+            ]
+        else:
+            id_block = [
+                "+------------------------------------------------------------------+",
+                f"| IDENTIFICATION: Records identified from databases (n = {total_id:<6})   |",
+                "+------------------------------------------------------------------+",
+                *db_lines,
+            ]
+        ascii_lines = [
+            "```text",
+            *id_block,
+            "                                 |",
+            f"                                 +---> Duplicates removed (n = {dups})",
+            "                                 v",
             "+------------------------------------------------------------------+",
-            f"| IDENTIFICATION: Records identified from databases (n = {total_id:<6})   |",
+            f"| SCREENING: Records screened (n = {screened:<6})                         |",
             "+------------------------------------------------------------------+",
-            *db_lines,
+            "                                 |",
+            f"                                 +---> Records excluded (n = {total_ex})",
+            f"                                 |       - Year filter: {ex_year}",
+            f"                                 |       - Citation filter: {ex_cite}",
+            f"                                 |       - Retraction filter: {ex_ret}",
+            f"                                 |       - Relevance/Limit cap: {ex_lim}",
+            "                                 v",
+            "+------------------------------------------------------------------+",
+            f"| INCLUDED: Final studies included in review (n = {included:<6})          |",
+            f"|   full-text: {ft_cnt:<4} | pdf-ready: {pdf_cnt:<4} | abstract-only: {abs_cnt:<4}        |",
+            "+------------------------------------------------------------------+",
+            "```",
         ]
-
-    ascii_lines = [
-        "```text",
-        *id_block,
-        "                                 |",
-        f"                                 +---> Duplicates removed (n = {dups})",
-        "                                 v",
-        "+------------------------------------------------------------------+",
-        f"| SCREENING: Records screened (n = {screened:<6})                         |",
-        "+------------------------------------------------------------------+",
-        "                                 |",
-        f"                                 +---> Records excluded (n = {total_ex})",
-        f"                                 |       - Year filter: {ex_year}",
-        f"                                 |       - Citation filter: {ex_cite}",
-        f"                                 |       - Retraction filter: {ex_ret}",
-        f"                                 |       - Relevance/Limit cap: {ex_lim}",
-        "                                 v",
-        "+------------------------------------------------------------------+",
-        f"| INCLUDED: Final studies included in review (n = {included:<6})          |",
-        f"|   full-text: {ft_cnt:<4} | pdf-ready: {pdf_cnt:<4} | abstract-only: {abs_cnt:<4}        |",
-        "+------------------------------------------------------------------+",
-        "```",
-    ]
 
     lines = [
         heading,
@@ -2613,10 +2686,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--lang",
         choices=VALID_LANGS,
-        default="auto",
+        default="en",
         help=(
-            "Output language for literature_matrix.md headers/notes: "
-            "'vi', 'en', or 'auto' (default: auto; references.bib and papers.ris stay canonical)."
+            "Output language for literature_matrix.md and prisma_summary.md: "
+            "'en' (default), 'vi', or 'auto' (references.bib and papers.ris stay canonical)."
         ),
     )
     parser.add_argument(

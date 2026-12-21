@@ -3100,6 +3100,25 @@ def main(argv: list[str] | None = None) -> int:
     query_str = args.query.strip()
     snowball_str = args.snowball.strip() if args.snowball else ""
 
+    # Warn if running without --topic into a folder that already holds an unrelated query.
+    if not topic_slug and query_str:
+        existing_cache = out_dir / CACHE_SUBDIR / "search_results.json"
+        if existing_cache.exists():
+            try:
+                prev_meta = (json.loads(existing_cache.read_text(encoding="utf-8")).get("metadata") or {})
+                prev_query = str(prev_meta.get("query") or "").strip()
+                prev_tokens = {t for t in _tokens(prev_query) if len(t) >= 3}
+                curr_tokens = {t for t in _tokens(query_str) if len(t) >= 3}
+                if prev_query and prev_tokens and curr_tokens and not (prev_tokens & curr_tokens):
+                    suggested = slugify_topic(query_str, max_len=32) or "topic"
+                    print(
+                        f"  - [WARNING] Existing results in {out_dir} are for a different query "
+                        f"('{prev_query}'). Pass --topic {suggested} to isolate topics and avoid mixing/overwriting.",
+                        file=sys.stderr,
+                    )
+            except (json.JSONDecodeError, OSError):
+                pass
+
     search_result: dict[str, Any] | None = None
     snowball_result: dict[str, Any] | None = None
 
