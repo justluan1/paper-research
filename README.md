@@ -16,7 +16,8 @@
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 [![Dependencies: stdlib only](https://img.shields.io/badge/dependencies-stdlib%20only-brightgreen.svg)](#why-paper-research)
 [![Agent Skills Standard](https://img.shields.io/badge/Agent%20Skills-SKILL.md-8A2BE2.svg)](#multi-ide-installation)
-[![Tests: 81 Offline Passing](https://img.shields.io/badge/tests-81%20offline%20passing-success.svg)](#testing--verification)
+[![Tests: 88 Offline Passing](https://img.shields.io/badge/tests-88%20offline%20passing-success.svg)](#testing--verification)
+[![Featured in agentic-awesome-skills](https://img.shields.io/badge/featured%20in-agentic--awesome--skills-orange.svg)](https://github.com/sickn33/agentic-awesome-skills/tree/main/skills/paper-research)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](./LICENSE)
 
 [Quickstart](#just-talk-naturally) · [Multi-IDE Install](#multi-ide-installation) · [Comparison](#why-paper-research) · [Benchmarks](#benchmarks) · [Architecture](#architecture) · [CLI Reference](#advanced-cli-reference)
@@ -25,7 +26,8 @@
 
 ---
 
-> **Built from 55+ open-source research repos:** `paper-research` distills the best architectural patterns — and eliminates the most painful failure modes — from **55+ academic agents, MCP servers, BibTeX managers, and `SKILL.md` suites** (full analysis in [references/benchmark_insights.md](./references/benchmark_insights.md)).
+> **Built from 55+ open-source research repos:** `paper-research` distills the best architectural patterns — and eliminates the most painful failure modes — from **55+ academic agents, MCP servers, BibTeX managers, and `SKILL.md` suites** (full analysis in [references/benchmark_insights.md](./references/benchmark_insights.md)).  
+> **Featured in [`sickn33/agentic-awesome-skills`](https://github.com/sickn33/agentic-awesome-skills/tree/main/skills/paper-research):** Included upstream in the community catalog (MIT, 100% Python stdlib).
 
 ---
 
@@ -69,7 +71,8 @@ Everything stays organized inside a single `paper-research/` folder in your acti
         ├── literature_matrix.md   # Compact 8-col matrix (auto-filled summaries + OpenAlex/CORE metrics)
         ├── references.bib         # Deduplicated, LaTeX-escaped BibTeX (canonical English)
         ├── papers.ris             # Optional Zotero / Mendeley RIS export
-        ├── prisma_summary.md      # Optional PRISMA 2020 summary table & ASCII flow (--export-prisma)
+        ├── papers.csv             # Optional UTF-8 BOM CSV for Excel/Rayyan/ASReview (--export-csv)
+        ├── prisma_summary.md      # Optional dual-branch PRISMA 2020 summary & ASCII flow (--export-prisma)
         ├── novelty_report.md      # Single in-place novelty & research gap report per topic
         ├── research_log.md        # Reproducible search history (timestamp, query, filters, counts)
         ├── fulltext/              # Clean arXiv HTML5 full-text Markdown (pure stdlib)
@@ -90,13 +93,13 @@ Most open-source academic research tools either break on heavy Python/Node depen
 | **No paid API keys required** | **Yes** | Needs LLM API | Mostly | Partial | Subscription |
 | **Multi-IDE `SKILL.md` standard** | **Yes** | No | MCP only | **Yes** | No |
 | **Real multi-source APIs (arXiv + OpenAlex + Crossref + OpenReview + Europe PMC)** | **Yes** | Semantic Scholar / local | **Yes** | Partial | Web search |
-| **Backward + forward citation snowballing** | **Yes (OpenAlex)** | No | No | Partial | No |
+| **Backward + forward citation snowballing** | **Yes (OpenAlex, 1–3 hops)** | No | No | Partial | No |
 | **Zero-dep full-text extraction (arXiv HTML5 -> MD)** | **Yes** | PDF libs | PDF libs | External tools | Web snippet |
 | **Preprint -> published auto-upgrade + idempotent `.bib`** | **Yes** | No | No | No | No |
 | **Mechanical draft citation audit + `[RETRACTED]` & scope checks** | **Yes** | Built-in RAG | No | Partial | No |
 | **PRISMA 2020 screening telemetry & flow export** | **Yes** | No | No | Partial | No |
 | **Auto `vi` / `en` adaptation (canonical `.bib`/`.ris`)** | **Yes** | Prompt only | No | No | Prompt only |
-| **100% offline deterministic unit test suite** | **Yes (81 tests)** | Partial | Partial | Varies | N/A |
+| **100% offline deterministic unit test suite** | **Yes (88 tests)** | Partial | Partial | Varies | N/A |
 
 ---
 
@@ -106,13 +109,13 @@ Measured locally on **Windows 11 · Python 3.15.2 · 100% stdlib** (live query: 
 
 | Metric | Measured Result | Why It Matters |
 | :--- | :---: | :--- |
-| **`SKILL.md` context footprint** | **77 lines** | Progressive disclosure keeps agent startup cheap; `references/` load only on demand. |
+| **`SKILL.md` context footprint** | **78 lines** | Progressive disclosure keeps agent startup cheap; `references/` load only on demand. |
 | **Stdout vs. JSON token reduction** | **622 tok vs. 7,383 tok (-91.6%)** | Prints 1 line/paper to stdout while preserving 100% full abstracts in `.cache/` for scripts. |
 | **Cold 3-source live search** (arXiv + OpenAlex + Crossref) | **4.69 s** | Resilient retry/backoff + per-source fault isolation with zero paid keys. |
 | **Warm same-day cache hit** | **0.198 s (23.7× faster)** | Eliminates redundant API calls and rate-limit errors during iterative exploration. |
 | **Dedupe + BibTeX + 8-col Matrix + IEEE + RIS** | **0.186 s** | Incremental merges preserve manual notes, `cite_key`s, and real OpenAlex/CORE metrics. |
 | **arXiv HTML5 full-text extraction (`--fetch-fulltext`)** | **26–49 KB clean MD/paper** | Real sections & LaTeX `<math alttext>` extracted with Python's `html.parser` — no `pypdf`. |
-| **Offline unit test suite (`unittest`)** | **81/81 pass** | Deterministic XML/JSON fixtures; runs identically in CI on Linux, Windows & macOS. |
+| **Offline unit test suite (`unittest`)** | **88/88 pass** | Deterministic XML/JSON fixtures; runs identically in CI on Linux, Windows & macOS. |
 
 ---
 
@@ -247,7 +250,7 @@ Everything runs keyless out of the box. For heavy survey runs, you may optionall
 
 ```mermaid
 flowchart LR
-    U["Natural Prompt (/paper-research)"] --> A["Agent Reasoning (SKILL.md · 77 lines)"]
+    U["Natural Prompt (/paper-research)"] --> A["Agent Reasoning (SKILL.md · 78 lines)"]
     A -->|"1. Silent query & filter inference"| S["scripts/search_papers.py"]
     S -->|"Atom XML"| ARX["arXiv API"]
     S -->|"REST JSON + snowball + retractions"| OAX["OpenAlex API"]
@@ -261,7 +264,8 @@ flowchart LR
     RAW --> B["scripts/build_bib.py"]
     B -->|"Dedupe + Preprint->Published + % [RETRACTED]"| BIB["paper-research/references.bib"]
     B -->|"--export-ris"| RIS["paper-research/papers.ris"]
-    B -->|"--export-prisma"| PRI["paper-research/prisma_summary.md"]
+    B -->|"--export-csv (UTF-8 BOM)"| CSV["paper-research/papers.csv"]
+    B -->|"--export-prisma (dual-branch)"| PRI["paper-research/prisma_summary.md"]
     B -->|"8-col + OpenAlex/CORE Metrics + Auto Summary + [RETRACTED]"| MAT["paper-research/literature_matrix.md"]
     BIB & MAT --> A
     A -->|"2. In-place Novelty Report"| NOV["paper-research/novelty_report.md"]
@@ -285,6 +289,17 @@ flowchart LR
 
 ---
 
+## Hybrid Systematic Review Demo (1 Seed → Full Export)
+
+```bash
+# 1. Start from 1 DOI or approximate title + keyword search (2-hop snowballing, cycle-safe)
+python scripts/search_papers.py --query "RAG citation verification" --snowball "VeriCite Reliable Citations" --depth 2 --max-per-hop 25 --max-nodes 80 --topic rag-hybrid
+# 2. Dedupe, flag [RETRACTED], and export BibTeX + RIS + Excel/Rayyan CSV + dual-branch PRISMA 2020
+python scripts/build_bib.py --topic rag-hybrid --export-ris --export-csv --export-prisma
+```
+
+---
+
 ## Advanced CLI Reference
 
 Both scripts can also be run directly in your terminal or CI pipelines without an AI agent.
@@ -303,12 +318,11 @@ python "scripts/search_papers.py" `
   --topic "rag-audit" `
   --fetch-fulltext
 
-# 2. Backward + forward citation snowballing from a DOI, OpenAlex ID (W...), or arXiv ID
+# 2. Multi-hop backward + forward citation snowballing (DOI, OpenAlex ID, arXiv ID, or fuzzy title)
 python "scripts/search_papers.py" `
   --snowball "arXiv:2401.12345" `
-  --limit 8 `
-  --tag "rag-snowball" `
-  --append
+  --depth 2 --direction both --max-per-hop 30 --max-nodes 100 `
+  --limit 8 --tag "rag-snowball" --append
 
 # 3. Query ML conferences on OpenReview or biomedical papers on Europe PMC (+ optional retraction filter)
 python "scripts/search_papers.py" `
@@ -329,8 +343,8 @@ python "scripts/search_papers.py" `
 python "scripts/search_papers.py" --doctor
 python "scripts/search_papers.py" --clear-cache
 
-# 6. Dedupe, update matrix (--style ieee|apa|acm), populate analytical notes, export RIS & PRISMA 2020
-python "scripts/build_bib.py" --topic "rag-audit" --lang en --style apa --notes-json "paper-research/rag-audit/.cache/notes_batch.json" --export-ris --export-prisma
+# 6. Dedupe, update matrix (--style ieee|apa|acm), populate notes, export RIS, CSV & PRISMA 2020
+python "scripts/build_bib.py" --topic "rag-audit" --lang en --style apa --notes-json "paper-research/rag-audit/.cache/notes_batch.json" --export-ris --export-csv --export-prisma
 
 # 7. Check DOI/URL link reachability across paper-research/references.bib
 python "scripts/build_bib.py" --check-links
@@ -346,7 +360,7 @@ python "scripts/build_bib.py" --prune-bib "paper-research/drafts/related_work.te
 
 ## Testing & Verification
 
-All 81 unit tests run **100% offline** using realistic XML/JSON fixtures and are verified via GitHub Actions across **Ubuntu 22.04, Windows, and macOS** on Python **3.10, 3.12, and 3.13** ([.github/workflows/test.yml](./.github/workflows/test.yml)):
+All 88 unit tests run **100% offline** using realistic XML/JSON fixtures and are verified via GitHub Actions across **Ubuntu 22.04, Windows, and macOS** on Python **3.10, 3.12, and 3.13** ([.github/workflows/test.yml](./.github/workflows/test.yml)):
 
 ```bash
 python -m unittest discover -s tests -v
@@ -356,7 +370,7 @@ python -m unittest discover -s tests -v
 
 ```text
 paper-research/
-├── SKILL.md                          # Lean 77-line Agent Skill manifest (Antigravity / Claude / Codex / Cursor)
+├── SKILL.md                          # Lean 78-line Agent Skill manifest (Antigravity / Claude / Codex / Cursor)
 ├── README.md                         # English documentation (default)
 ├── README.vi.md                      # Vietnamese documentation (Tiếng Việt)
 ├── CHANGELOG.md                      # Version history

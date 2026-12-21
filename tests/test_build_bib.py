@@ -1326,6 +1326,251 @@ class TestV112NotesAndAbstractStates(unittest.TestCase):
             self.assertIn("| clinical-llm |", clin_mat)
             self.assertNotIn("rostova2025grounded", clin_mat)
 
+    def test_merge_entries_combines_discovery_method_and_min_hop(self) -> None:
+        p1 = bb.BibEntry(
+            title="Shared Paper Title",
+            authors=["Ada Lovelace"],
+            year=2024,
+            doi="10.1000/shared",
+            source="openalex",
+            discovery_method="protocol",
+            hop=None,
+            openalex_id="W100",
+        )
+        p2 = bb.BibEntry(
+            title="Shared Paper Title",
+            authors=["Ada Lovelace"],
+            year=2024,
+            doi="10.1000/shared",
+            source="openalex-backward",
+            discovery_method="snowball",
+            hop=2,
+            seed_id="WSEED",
+            openalex_id="W100",
+        )
+        merged = bb.merge_entries(p1, p2)
+        self.assertEqual(merged.discovery_method, "both")
+        self.assertEqual(merged.hop, 2)
+        self.assertEqual(merged.seed_id, "WSEED")
+        self.assertEqual(merged.openalex_id, "W100")
+
+        p3 = bb.BibEntry(
+            title="Shared Paper Title",
+            authors=["Ada Lovelace"],
+            year=2024,
+            doi="10.1000/shared",
+            source="openalex-forward",
+            discovery_method="snowball",
+            hop=1,
+            seed_id="WSEED2",
+        )
+        merged2 = bb.merge_entries(merged, p3)
+        self.assertEqual(merged2.discovery_method, "both")
+        self.assertEqual(merged2.hop, 1)
+
+    def test_export_prisma_dual_branch_hybrid_en_and_vi(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "paper-research"
+            cache_dir = out_dir / ".cache"
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            (cache_dir / "search_results.json").write_text(
+                json.dumps(
+                    {
+                        "papers": [
+                            {
+                                "title": "Protocol Study",
+                                "authors": ["A. One"],
+                                "year": 2024,
+                                "doi": "10.1000/p1",
+                                "source": "arxiv",
+                                "discovery_method": "protocol",
+                            },
+                            {
+                                "title": "Overlap Study",
+                                "authors": ["B. Two"],
+                                "year": 2024,
+                                "doi": "10.1000/p2",
+                                "source": "openalex",
+                                "discovery_method": "both",
+                                "hop": 1,
+                            },
+                            {
+                                "title": "Snowball Unique Study",
+                                "authors": ["C. Three"],
+                                "year": 2023,
+                                "doi": "10.1000/p3",
+                                "source": "openalex-forward",
+                                "discovery_method": "snowball",
+                                "hop": 2,
+                            },
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (cache_dir / "screening_stats.json").write_text(
+                json.dumps(
+                    {
+                        "updated_at": "2026-12-21T00:00:00+00:00",
+                        "runs": [{"kind": "protocol"}, {"kind": "snowball"}],
+                        "screening_totals": {
+                            "identified_by_source": {"arxiv": 4, "openalex": 6, "openalex_forward": 5},
+                            "total_identified": 15,
+                            "excluded_by_year": 2,
+                            "excluded_by_citations": 1,
+                            "excluded_by_retraction": 0,
+                            "excluded_by_limit": 8,
+                            "duplicates_removed_in_search": 1,
+                            "retained_after_search": 3,
+                        },
+                        "protocol_totals": {
+                            "identified_by_source": {"arxiv": 4, "openalex": 6},
+                            "total_identified": 10,
+                        },
+                        "snowball_totals": {
+                            "seed_count": 1,
+                            "identified_by_source": {"openalex_forward": 5},
+                            "total_identified": 5,
+                            "by_hop": {
+                                "hop_1": {"identified": 3, "kept": 1, "backward": 0, "forward": 1, "duplicates": 0},
+                                "hop_2": {"identified": 2, "kept": 1, "backward": 0, "forward": 1, "duplicates": 0},
+                            },
+                            "overlap_with_protocol": 1,
+                            "unique_from_snowball": 1,
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            with mock.patch.object(bb, "rank_venue", return_value="None"):
+                self.assertEqual(bb.main(["--out-dir", str(out_dir), "--lang", "en", "--export-prisma"]), 0)
+            en_prisma = (out_dir / "prisma_summary.md").read_text(encoding="utf-8")
+            self.assertIn("Identification (Databases)", en_prisma)
+            self.assertIn("Identification (Other methods)", en_prisma)
+            self.assertIn("| **Identification (Databases)** | Records from databases & registers | 10 |", en_prisma)
+            self.assertIn("| **Identification (Other methods)** | Citation searching / Snowballing (1 seed(s)) | 5 |", en_prisma)
+            self.assertIn("Overlap with protocol search | 1 |", en_prisma)
+            self.assertIn("Unique records from snowballing | 1 |", en_prisma)
+            self.assertIn("Total records identified | 15 |", en_prisma)
+            self.assertIn("hop_1: 1, hop_2: 1", en_prisma)
+
+            self.assertEqual(bb.main(["--out-dir", str(out_dir), "--lang", "vi", "--export-prisma"]), 0)
+            vi_prisma = (out_dir / "prisma_summary.md").read_text(encoding="utf-8")
+            self.assertIn("Identification (CSDL)", vi_prisma)
+            self.assertIn("Identification (Khác)", vi_prisma)
+            self.assertIn("Bài mới duy nhất nhờ snowballing | 1 |", vi_prisma)
+
+    def test_export_csv_bom_unicode_escaping_formula_guard_and_retracted(self) -> None:
+        import csv as _csv
+        import io as _io
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "paper-research"
+            cache_dir = out_dir / ".cache"
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            (cache_dir / "search_results.json").write_text(
+                json.dumps(
+                    {
+                        "papers": [
+                            {
+                                "title": "=SUM(A1:A2) Khảo sát, \"MPC\" thuần túy",
+                                "authors": ["Nguyễn Văn A", "@EvilAuthor"],
+                                "year": 2025,
+                                "venue": "Journal, Vol 1",
+                                "rank_quartile": "CORE A*",
+                                "doi": "10.1000/vn.2025",
+                                "abstract": "Dòng 1 có dấu phẩy, \"trích dẫn\"\nDòng 2 tiếp theo.",
+                                "citation_count": 42,
+                                "source": "openalex-forward",
+                                "source_scope": "abstract-only",
+                                "tag": "+formula-tag",
+                                "discovery_method": "snowball",
+                                "hop": 2,
+                                "retracted": True,
+                                "retraction_reason": "Data fabrication",
+                            },
+                            {
+                                "title": "Clean Paper",
+                                "authors": ["Grace Hopper"],
+                                "year": 2024,
+                                "venue": "ACL",
+                                "doi": "10.1000/clean.2024",
+                                "abstract": "\tTab leading abstract",
+                                "citation_count": 10,
+                                "source": "arxiv",
+                                "source_scope": "full-text",
+                                "tag": "rag",
+                                "discovery_method": "both",
+                                "hop": 1,
+                                "retracted": False,
+                            },
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            with mock.patch.object(bb, "rank_venue", return_value="None"):
+                self.assertEqual(bb.main(["--out-dir", str(out_dir), "--export-csv"]), 0)
+
+            csv_path = out_dir / "papers.csv"
+            raw_bytes = csv_path.read_bytes()
+            self.assertTrue(raw_bytes.startswith(b"\xef\xbb\xbf"))
+
+            rows = list(_csv.reader(_io.StringIO(raw_bytes.decode("utf-8-sig"), newline="")))
+            self.assertEqual(tuple(rows[0]), bb.CSV_COLUMNS)
+            self.assertEqual(len(rows), 3)
+
+            r1 = dict(zip(rows[0], rows[1]))
+            self.assertTrue(r1["title"].startswith("'=SUM(A1:A2)"))
+            self.assertIn("Khảo sát, \"MPC\" thuần túy", r1["title"])
+            self.assertIn("Dòng 1 có dấu phẩy, \"trích dẫn\" Dòng 2 tiếp theo.", r1["abstract"])
+            self.assertEqual(r1["tag"], "'+formula-tag")
+            self.assertEqual(r1["retracted"], "RETRACTED: Data fabrication")
+            self.assertEqual(r1["discovery_method"], "snowball")
+            self.assertEqual(r1["hop"], "2")
+            self.assertEqual(r1["citations"], "42")
+            self.assertEqual(r1["rank_quartile"], "CORE A*")
+            self.assertTrue(r1["ieee_reference"].startswith("["))
+
+            # Embedded newlines, commas, and quotes round-trip cleanly via RFC 4180 CSV quoting.
+            nl_csv = bb.render_csv(
+                [
+                    bb.BibEntry(
+                        cite_key="nl2025test",
+                        title='Title, with "quotes"',
+                        abstract="Line 1\nLine 2, \"quoted\"",
+                        retracted=False,
+                    )
+                ]
+            )
+            nl_rows = list(_csv.reader(_io.StringIO(nl_csv, newline="")))
+            self.assertEqual(dict(zip(nl_rows[0], nl_rows[1]))["abstract"], "Line 1\nLine 2, \"quoted\"")
+
+            r2 = dict(zip(rows[0], rows[2]))
+            self.assertEqual(r2["retracted"], "NO")
+            self.assertEqual(r2["discovery_method"], "both")
+            self.assertEqual(r2["hop"], "1")
+            self.assertEqual(r2["abstract"], "Tab leading abstract")
+
+            # Formula guard directly handles tab, CR, @, and non-numeric leading '-'.
+            self.assertEqual(bb.sanitize_csv_cell("\tTab"), "'\tTab")
+            self.assertEqual(bb.sanitize_csv_cell("@cmd"), "'@cmd")
+            self.assertEqual(bb.sanitize_csv_cell("\rmacro"), "'\rmacro")
+            self.assertEqual(bb.sanitize_csv_cell("-1+1"), "'-1+1")
+            self.assertEqual(bb.sanitize_csv_cell(-5), "-5")
+
+            # Standalone --export-csv hydrates from .cache/search_results.json cleanly.
+            csv_path.unlink()
+            self.assertEqual(bb.main(["--out-dir", str(out_dir), "--export-csv"]), 0)
+            standalone_rows = list(_csv.reader(_io.StringIO(csv_path.read_text(encoding="utf-8-sig"), newline="")))
+            self.assertEqual(len(standalone_rows), 3)
+            sr1 = dict(zip(standalone_rows[0], standalone_rows[1]))
+            self.assertEqual(sr1["retracted"], "RETRACTED: Data fabrication")
+            self.assertEqual(sr1["discovery_method"], "snowball")
+            self.assertEqual(sr1["hop"], "2")
+
 
 if __name__ == "__main__":
     unittest.main()

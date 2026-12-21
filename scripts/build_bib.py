@@ -10,8 +10,10 @@ literature_matrix.md.
 from __future__ import annotations
 
 import argparse
+import csv
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+import io
 import json
 from pathlib import Path
 import re
@@ -39,6 +41,7 @@ from _common import (  # noqa: E402
     normalize_whitespace,
     resolve_topic_out_dir,
     to_ascii_slug,
+    url_host_is,
     write_text as _write_text,
 )
 from _venue_rank import VALID_RANKS, is_valid_rank, rank_venue  # noqa: E402
@@ -90,6 +93,27 @@ SCREENING_STATS_FILE = "screening_stats.json"
 ANALYSIS_NOTES_FILE = "analysis_notes.json"
 PAPERS_STATE_FILE = "papers_state.json"
 PRISMA_SUMMARY_FILE = "prisma_summary.md"
+CSV_FILE = "papers.csv"
+CSV_COLUMNS = (
+    "cite_key",
+    "title",
+    "authors",
+    "year",
+    "venue",
+    "rank_quartile",
+    "doi",
+    "url",
+    "source_scope",
+    "retracted",
+    "discovery_method",
+    "hop",
+    "citations",
+    "tag",
+    "abstract",
+    "ieee_reference",
+)
+SNOWBALL_SOURCES = {"openalex_backward", "openalex_forward"}
+_NUMERIC_CSV_RE = re.compile(r"^-?\d+(?:\.\d+)?$")
 RESEARCH_LOG_FILE = "research_log.md"
 RETRACTED_COMMENT_RE = re.compile(r"^%\s*\[RETRACTED\](?:\s+(.*))?$", re.IGNORECASE)
 
@@ -138,6 +162,10 @@ class BibEntry:
     retracted: bool = False
     retraction_reason: str | None = None
     abstract_status: str = ""
+    discovery_method: str = ""
+    hop: int | None = None
+    seed_id: str = ""
+    openalex_id: str = ""
     extra_fields: dict[str, str] = field(default_factory=dict)
 
 
@@ -280,7 +308,7 @@ def merge_entries(primary: BibEntry, incoming: BibEntry) -> BibEntry:
     elif i_rank > p_rank and incoming.year is not None:
         merged.year = incoming.year
 
-    if merged.doi and (not merged.url or "openalex.org" in merged.url):
+    if merged.doi and (not merged.url or url_host_is(merged.url, "openalex.org")):
         merged.url = f"https://doi.org/{merged.doi}"
     elif not merged.url and incoming.url:
         merged.url = incoming.url
@@ -297,6 +325,22 @@ def merge_entries(primary: BibEntry, incoming: BibEntry) -> BibEntry:
 
     if incoming.source and incoming.source not in merged.source.split(","):
         merged.source = f"{merged.source},{incoming.source}".strip(",")
+
+    dm_primary = (primary.discovery_method or "").strip().lower()
+    dm_incoming = (incoming.discovery_method or "").strip().lower()
+    if dm_primary and dm_incoming and dm_primary != dm_incoming:
+        merged.discovery_method = "both"
+    elif dm_incoming and not dm_primary:
+        merged.discovery_method = dm_incoming
+    else:
+        merged.discovery_method = dm_primary
+
+    hops = [h for h in (primary.hop, incoming.hop) if h is not None]
+    merged.hop = min(hops) if hops else None
+    if not merged.seed_id and incoming.seed_id:
+        merged.seed_id = incoming.seed_id
+    if not merged.openalex_id and incoming.openalex_id:
+        merged.openalex_id = incoming.openalex_id
 
     return merged
 
@@ -493,7 +537,7 @@ def parse_bibtex_text(text: str) -> list[BibEntry]:
         archive_prefix = fields.pop("archiveprefix", "")
         primary_class = fields.pop("primaryclass", "")
         url = sanitize_url_for_bib(fields.pop("url", ""))
-        if not eprint and "arxiv.org" in url.lower():
+        if not eprint and url_host_is(url, "arxiv.org"):
             eprint = normalize_arxiv_id(url)
         if archive_prefix and archive_prefix.lower() != "arxiv":
             fields["archivePrefix"] = archive_prefix
@@ -1455,6 +1499,9 @@ def load_papers_from_json(path: Path) -> list[BibEntry]:
         raw_citations = item.get("citation_count")
         citations = int(raw_citations) if isinstance(raw_citations, int) else None
 
+        raw_hop = item.get("hop")
+        hop_val = int(raw_hop) if isinstance(raw_hop, int) and not isinstance(raw_hop, bool) else None
+        raw_dm = normalize_whitespace(str(item.get("discovery_method") or "")).lower()
         entries.append(
             BibEntry(
                 entry_type=str(item.get("entry_type") or "misc").lower(),
@@ -1483,6 +1530,10 @@ def load_papers_from_json(path: Path) -> list[BibEntry]:
                     else None
                 ),
                 abstract_status=classify_abstract_status(str(item.get("abstract") or "")),
+                discovery_method=raw_dm or "protocol",
+                hop=hop_val,
+                seed_id=normalize_whitespace(str(item.get("seed_id") or "")),
+                openalex_id=normalize_whitespace(str(item.get("openalex_id") or "")),
                 extra_fields={
                     key: str(item.get(key) or "")
                     for key in ("rank_quartile", "issn")
@@ -1861,6 +1912,151 @@ def _parse_research_log_fallback(log_path: Path) -> dict[str, Any]:
     }
 
 
+def sanitize_csv_cell(value: Any) -> str:
+    """Convert value to text and neutralize spreadsheet formula injection."""
+    if value is None:
+        return ""
+    text = str(value)
+    if not text:
+        return ""
+    if text[0] in ("=", "+", "@", "\t", "\r"):
+        return "'" + text
+    if text[0] == "-" and not _NUMERIC_CSV_RE.match(text):
+        return "'" + text
+    return text
+
+
+def _hydrate_entries_from_cache(entries: list[BibEntry], cache_results_path: Path | None) -> None:
+    """Enrich BibEntry rows from .cache/search_results.json (abstract, citations, tracking, retraction)."""
+    if cache_results_path is None or not cache_results_path.exists():
+        return
+    try:
+        payload = json.loads(cache_results_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return
+    raw_papers = payload.get("papers") if isinstance(payload, dict) else payload
+    if not isinstance(raw_papers, list):
+        return
+
+    by_doi: dict[str, dict[str, Any]] = {}
+    by_arxiv: dict[str, dict[str, Any]] = {}
+    by_title: dict[str, dict[str, Any]] = {}
+    by_key: dict[str, dict[str, Any]] = {}
+    for item in raw_papers:
+        if not isinstance(item, dict):
+            continue
+        doi = normalize_doi(str(item.get("doi") or ""))
+        if doi:
+            by_doi[doi] = item
+        arxiv_id = normalize_arxiv_id(str(item.get("arxiv_id") or ""))
+        if arxiv_id:
+            by_arxiv[arxiv_id] = item
+        norm_title = normalize_title(str(item.get("title") or ""))
+        if norm_title and len(norm_title) >= 8:
+            by_title[norm_title] = item
+        explicit_key = normalize_whitespace(str(item.get("cite_key") or ""))
+        if explicit_key:
+            by_key[explicit_key] = item
+
+    for entry in entries:
+        match = (
+            by_key.get(entry.cite_key)
+            or (by_doi.get(entry.doi) if entry.doi else None)
+            or (by_arxiv.get(entry.arxiv_id) if entry.arxiv_id else None)
+            or (by_title.get(normalize_title(entry.title)) if entry.title else None)
+        )
+        if match is None:
+            continue
+        if not entry.abstract and match.get("abstract"):
+            entry.abstract = normalize_whitespace(str(match["abstract"]))
+            entry.abstract_status = classify_abstract_status(entry.abstract)
+        if entry.citation_count is None and isinstance(match.get("citation_count"), int):
+            entry.citation_count = match["citation_count"]
+        if not entry.tag and match.get("tag"):
+            entry.tag = _merge_tags(str(match["tag"]))
+        if not entry.discovery_method and match.get("discovery_method"):
+            entry.discovery_method = normalize_whitespace(str(match["discovery_method"])).lower()
+        if entry.hop is None and isinstance(match.get("hop"), int) and not isinstance(match.get("hop"), bool):
+            entry.hop = match["hop"]
+        if not entry.seed_id and match.get("seed_id"):
+            entry.seed_id = normalize_whitespace(str(match["seed_id"]))
+        if not entry.openalex_id and match.get("openalex_id"):
+            entry.openalex_id = normalize_whitespace(str(match["openalex_id"]))
+        if match.get("retracted"):
+            entry.retracted = True
+            if not entry.retraction_reason and match.get("retraction_reason"):
+                entry.retraction_reason = normalize_whitespace(str(match["retraction_reason"])) or None
+        if not entry.extra_fields.get("rank_quartile") and match.get("rank_quartile"):
+            entry.extra_fields["rank_quartile"] = str(match["rank_quartile"])
+
+
+def render_csv(
+    entries: list[BibEntry],
+    existing_notes: dict[str, tuple[str, str, str, str, str]] | None = None,
+    papers_state: dict[str, dict[str, str]] | None = None,
+    style: str = "ieee",
+) -> str:
+    """Render Excel/Rayyan/ASReview-compatible CSV (RFC 4180) with formula-injection protection."""
+    notes_map = existing_notes or {}
+    state_map = papers_state or {}
+    buf = io.StringIO(newline="")
+    writer = csv.writer(buf, quoting=csv.QUOTE_MINIMAL, lineterminator="\n")
+    writer.writerow(CSV_COLUMNS)
+    for entry in entries:
+        note_row = notes_map.get(entry.cite_key)
+        state_row = state_map.get(entry.cite_key) or {}
+        scopes = (
+            entry.source_scope,
+            note_row[0] if note_row else "",
+            state_row.get("source_scope", ""),
+        )
+        effective_scope = (
+            "full-text" if "full-text" in scopes
+            else "pdf-ready" if "pdf-ready" in scopes
+            else DEFAULT_SOURCE_SCOPE
+        )
+        effective_tag = _merge_tags(
+            entry.tag,
+            note_row[1] if note_row else "",
+            state_row.get("tag", ""),
+        )
+        rank_val = entry.extra_fields.get("rank_quartile") or state_row.get("rank_quartile") or "None"
+        if not is_valid_rank(rank_val):
+            rank_val = "None"
+        if entry.retracted:
+            retracted_val = f"RETRACTED: {entry.retraction_reason}" if entry.retraction_reason else "RETRACTED"
+        else:
+            retracted_val = "NO"
+        url_val = entry.url or (f"https://doi.org/{entry.doi}" if entry.doi else "")
+        row = [
+            entry.cite_key,
+            entry.title,
+            "; ".join(entry.authors),
+            entry.year if entry.year is not None else "",
+            entry.venue,
+            rank_val,
+            entry.doi,
+            url_val,
+            effective_scope,
+            retracted_val,
+            entry.discovery_method or "protocol",
+            entry.hop if entry.hop is not None else "",
+            entry.citation_count if entry.citation_count is not None else "",
+            effective_tag,
+            entry.abstract,
+            format_reference(entry, style),
+        ]
+        writer.writerow([sanitize_csv_cell(col) for col in row])
+    return buf.getvalue()
+
+
+def _write_csv_bom(path: Path, csv_text: str) -> None:
+    """Write CSV with UTF-8 BOM (utf-8-sig) so Excel opens Vietnamese/Unicode cleanly."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8-sig", newline="") as fh:
+        fh.write(csv_text)
+
+
 def collect_prisma_stats(
     out_dir: Path,
     bib_path: Path | None = None,
@@ -1875,6 +2071,12 @@ def collect_prisma_stats(
 
     telemetry_source = ".cache/screening_stats.json"
     identified_by_source: dict[str, int] = {}
+    protocol_by_source: dict[str, int] = {}
+    snowball_by_source: dict[str, int] = {}
+    snowball_seed_count = 0
+    snowball_by_hop: dict[str, dict[str, int]] = {}
+    snowball_overlap = 0
+    snowball_unique: int | None = None
     excluded_by_year = 0
     excluded_by_citations = 0
     excluded_by_retraction = 0
@@ -1910,6 +2112,28 @@ def collect_prisma_stats(
         excluded_by_limit = int(totals.get("excluded_by_limit", 0))
         duplicates_in_search = int(totals.get("duplicates_removed_in_search", 0))
         retained_after_search = int(totals.get("retained_after_search", 0))
+        proto_raw = loaded_stats.get("protocol_totals")
+        if isinstance(proto_raw, dict):
+            protocol_by_source = {
+                str(k): int(v) for k, v in (proto_raw.get("identified_by_source") or {}).items()
+            }
+        snow_raw = loaded_stats.get("snowball_totals")
+        if isinstance(snow_raw, dict):
+            snowball_by_source = {
+                str(k): int(v) for k, v in (snow_raw.get("identified_by_source") or {}).items()
+            }
+            snowball_seed_count = int(snow_raw.get("seed_count", 0))
+            snowball_overlap = int(snow_raw.get("overlap_with_protocol", 0))
+            if snow_raw.get("unique_from_snowball") is not None:
+                snowball_unique = int(snow_raw["unique_from_snowball"])
+            raw_hops = snow_raw.get("by_hop")
+            if isinstance(raw_hops, dict):
+                for hk, hv in raw_hops.items():
+                    if isinstance(hv, dict):
+                        snowball_by_hop[str(hk)] = {
+                            mk: int(hv.get(mk, 0))
+                            for mk in ("identified", "kept", "backward", "forward", "duplicates")
+                        }
         if isinstance(loaded_stats.get("build_summary"), dict):
             build_summary = loaded_stats["build_summary"]
             duplicates_in_bib = int(build_summary.get("duplicates_removed", 0))
@@ -1923,17 +2147,42 @@ def collect_prisma_stats(
     else:
         telemetry_source = "bibliography/cache (fallback)"
 
-    # Enrich identification from search_results.json if still empty.
-    if not identified_by_source and cache_results_path.exists():
+    # Split identified_by_source into dual branches if not explicitly persisted.
+    if not protocol_by_source and not snowball_by_source and identified_by_source:
+        for src, cnt in identified_by_source.items():
+            if src in SNOWBALL_SOURCES:
+                snowball_by_source[src] = snowball_by_source.get(src, 0) + cnt
+            else:
+                protocol_by_source[src] = protocol_by_source.get(src, 0) + cnt
+
+    # Reconcile live protocol/snowball overlap & unique snowball discoveries from cache.
+    if cache_results_path.exists():
         try:
             cache_payload = json.loads(cache_results_path.read_text(encoding="utf-8"))
             if isinstance(cache_payload, dict):
                 papers = cache_payload.get("papers") if isinstance(cache_payload.get("papers"), list) else []
+                if not identified_by_source:
+                    for p in papers:
+                        if isinstance(p, dict):
+                            src = str(p.get("source") or "unknown")
+                            identified_by_source[src] = identified_by_source.get(src, 0) + 1
+                            if src in SNOWBALL_SOURCES or str(p.get("discovery_method") or "") == "snowball":
+                                snowball_by_source[src] = snowball_by_source.get(src, 0) + 1
+                            else:
+                                protocol_by_source[src] = protocol_by_source.get(src, 0) + 1
+                    retained_after_search = len(papers)
+                live_both = 0
+                live_snow_unique = 0
                 for p in papers:
                     if isinstance(p, dict):
-                        src = str(p.get("source") or "unknown")
-                        identified_by_source[src] = identified_by_source.get(src, 0) + 1
-                retained_after_search = len(papers)
+                        dm = str(p.get("discovery_method") or "protocol").lower()
+                        if dm == "both":
+                            live_both += 1
+                        elif dm == "snowball":
+                            live_snow_unique += 1
+                if live_both > 0 or live_snow_unique > 0 or snowball_by_source:
+                    snowball_overlap = max(snowball_overlap, live_both)
+                    snowball_unique = live_snow_unique
         except (json.JSONDecodeError, OSError):
             pass
 
@@ -1983,9 +2232,16 @@ def collect_prisma_stats(
         except (json.JSONDecodeError, OSError):
             pass
 
-    total_identified = sum(identified_by_source.values())
+    protocol_identified = sum(protocol_by_source.values())
+    snowball_identified = sum(snowball_by_source.values())
+    total_identified = protocol_identified + snowball_identified
+    if total_identified == 0:
+        total_identified = sum(identified_by_source.values())
     if total_identified == 0 and included_total > 0:
         total_identified = included_total
+    if snowball_unique is None:
+        snowball_kept = sum(v.get("kept", 0) for v in snowball_by_hop.values())
+        snowball_unique = max(snowball_kept - snowball_overlap, 0)
     duplicates_removed = duplicates_in_search + duplicates_in_bib
     total_excluded = (
         excluded_by_year
@@ -2000,6 +2256,14 @@ def collect_prisma_stats(
         "updated_at": updated_at,
         "run_count": run_count,
         "identified_by_source": identified_by_source,
+        "protocol_by_source": protocol_by_source,
+        "protocol_identified": protocol_identified,
+        "snowball_by_source": snowball_by_source,
+        "snowball_identified": snowball_identified,
+        "snowball_seed_count": snowball_seed_count,
+        "snowball_by_hop": snowball_by_hop,
+        "snowball_overlap": snowball_overlap,
+        "snowball_unique": snowball_unique,
         "total_identified": total_identified,
         "duplicates_removed": duplicates_removed,
         "records_screened": records_screened,
@@ -2016,20 +2280,45 @@ def collect_prisma_stats(
 
 
 def render_prisma_summary(stats: dict[str, Any], lang: str = "en") -> str:
-    """Render a publication-ready PRISMA 2020 summary table and ASCII flow diagram."""
+    """Render a publication-ready dual-branch PRISMA 2020 summary table and ASCII flow diagram."""
     is_vi = lang == "vi"
     by_source: dict[str, int] = stats.get("identified_by_source") or {}
-    source_breakdown = (
-        ", ".join(f"{src}: {cnt}" for src, cnt in sorted(by_source.items()))
-        if by_source
+    proto_by_source: dict[str, int] = stats.get("protocol_by_source") or {
+        k: v for k, v in by_source.items() if k not in SNOWBALL_SOURCES
+    }
+    snow_by_source: dict[str, int] = stats.get("snowball_by_source") or {
+        k: v for k, v in by_source.items() if k in SNOWBALL_SOURCES
+    }
+    proto_id = int(stats.get("protocol_identified", sum(proto_by_source.values())))
+    snow_id = int(stats.get("snowball_identified", sum(snow_by_source.values())))
+    snow_seeds = int(stats.get("snowball_seed_count", 0))
+    snow_by_hop: dict[str, dict[str, int]] = stats.get("snowball_by_hop") or {}
+    snow_overlap = int(stats.get("snowball_overlap", 0))
+    snow_unique = int(stats.get("snowball_unique", 0))
+    has_snowball = bool(snow_id or snow_seeds or snow_by_hop or snow_unique or snow_overlap)
+
+    proto_breakdown = (
+        ", ".join(f"{src}: {cnt}" for src, cnt in sorted(proto_by_source.items()))
+        if proto_by_source
         else ("Chưa có dữ liệu nguồn" if is_vi else "No database counts recorded")
     )
+    snow_breakdown = (
+        ", ".join(f"{src}: {cnt}" for src, cnt in sorted(snow_by_source.items()))
+        if snow_by_source
+        else ("-" if not has_snowball else "0")
+    )
+    hop_parts = [
+        f"{hk}: {int(hv.get('kept', hv.get('identified', 0)))}"
+        for hk, hv in sorted(snow_by_hop.items())
+    ]
+    hop_summary = ", ".join(hop_parts) if hop_parts else "-"
+
     scopes: dict[str, int] = stats.get("included_by_scope") or {}
     ft_cnt = int(scopes.get("full-text", 0))
     pdf_cnt = int(scopes.get("pdf-ready", 0))
     abs_cnt = int(scopes.get("abstract-only", 0))
 
-    total_id = int(stats.get("total_identified", 0))
+    total_id = int(stats.get("total_identified", proto_id + snow_id))
     dups = int(stats.get("duplicates_removed", 0))
     screened = int(stats.get("records_screened", 0))
     ex_year = int(stats.get("excluded_by_year", 0))
@@ -2044,15 +2333,32 @@ def render_prisma_summary(stats: dict[str, Any], lang: str = "en") -> str:
     updated_at = str(stats.get("updated_at") or "")
 
     if is_vi:
-        heading = "# Tổng hợp Sàng lọc PRISMA 2020 (PRISMA 2020 Summary)"
+        heading = (
+            "# Tổng hợp Sàng lọc PRISMA 2020 (Hybrid Search Summary)"
+            if has_snowball
+            else "# Tổng hợp Sàng lọc PRISMA 2020 (PRISMA 2020 Summary)"
+        )
         meta_line = (
             f"> **Nguồn thống kê:** `{telemetry_src}` · **Cập nhật (UTC):** `{updated_at}` · "
             f"**Số lượt truy vấn:** `{stats.get('run_count', 0)}`"
         )
-        table_lines = [
-            "| Giai đoạn PRISMA | Chỉ số | Số lượng | Chi tiết |",
-            "| :--- | :--- | :---: | :--- |",
-            f"| **Identification** | Bản ghi thu thập từ các cơ sở dữ liệu | {total_id} | {source_breakdown} |",
+        if has_snowball:
+            table_lines = [
+                "| Giai đoạn PRISMA | Nhánh / Chỉ số | Số lượng | Chi tiết |",
+                "| :--- | :--- | :---: | :--- |",
+                f"| **Identification (CSDL)** | Bản ghi từ tìm kiếm từ khóa / protocol | {proto_id} | {proto_breakdown} |",
+                f"| **Identification (Khác)** | Lần trích dẫn / Snowballing ({snow_seeds} seed) | {snow_id} | {snow_breakdown}; tầng: {hop_summary} |",
+                f"| **Identification (Khác)** | Trùng với tập protocol search (overlap) | {snow_overlap} | Đã xuất hiện ở nhánh CSDL (không đếm trùng) |",
+                f"| **Identification (Khác)** | Bài mới duy nhất nhờ snowballing | {snow_unique} | Chỉ tìm được qua chuỗi trích dẫn |",
+                f"| **Identification (Tổng)** | Tổng bản ghi định danh (không đếm trùng khi cộng gộp) | {total_id} | Protocol: {proto_id} + Snowball: {snow_id} |",
+            ]
+        else:
+            table_lines = [
+                "| Giai đoạn PRISMA | Chỉ số | Số lượng | Chi tiết |",
+                "| :--- | :--- | :---: | :--- |",
+                f"| **Identification** | Bản ghi thu thập từ các cơ sở dữ liệu | {total_id} | {proto_breakdown} |",
+            ]
+        table_lines.extend([
             f"| **Identification** | Bản ghi trùng lặp đã loại bỏ | {dups} | Khử trùng lặp theo DOI / arXiv ID / tiêu đề chuẩn hóa |",
             f"| **Screening** | Bản ghi đưa vào sàng lọc | {screened} | Sau khi loại bỏ bản ghi trùng lặp |",
             f"| **Screening** | Loại theo bộ lọc năm (`--year-from`) | {ex_year} | Dưới mốc năm công bố yêu cầu |",
@@ -2060,7 +2366,7 @@ def render_prisma_summary(stats: dict[str, Any], lang: str = "en") -> str:
             f"| **Screening** | Loại do bị rút bài (`--exclude-retracted`) | {ex_ret} | Bài đã rút hoặc thông báo rút bài |",
             f"| **Screening** | Loại do giới hạn xếp hạng BM25 / `--limit` | {ex_lim} | Ngoài top giới hạn truy vấn |",
             f"| **Included** | **Tổng tài liệu giữ lại trong thư mục** | **{included}** | `full-text`: {ft_cnt}, `pdf-ready`: {pdf_cnt}, `abstract-only`: {abs_cnt} |",
-        ]
+        ])
         if preexisting > 0:
             table_lines.append(
                 f"| **Included** | Tài liệu kế thừa từ `references.bib` trước đó | +{preexisting} | Bảo toàn khi cập nhật cộng dồn |"
@@ -2071,15 +2377,32 @@ def render_prisma_summary(stats: dict[str, Any], lang: str = "en") -> str:
             )
         diagram_heading = "## Sơ đồ Luồng PRISMA 2020 (ASCII)"
     else:
-        heading = "# PRISMA 2020 Systematic Review Flow Summary"
+        heading = (
+            "# PRISMA 2020 Systematic Review Flow Summary (Hybrid Search)"
+            if has_snowball
+            else "# PRISMA 2020 Systematic Review Flow Summary"
+        )
         meta_line = (
             f"> **Telemetry Source:** `{telemetry_src}` · **Updated (UTC):** `{updated_at}` · "
             f"**Search Runs:** `{stats.get('run_count', 0)}`"
         )
-        table_lines = [
-            "| PRISMA Stage | Metric | Count | Details |",
-            "| :--- | :--- | :---: | :--- |",
-            f"| **Identification** | Records identified from databases | {total_id} | {source_breakdown} |",
+        if has_snowball:
+            table_lines = [
+                "| PRISMA Stage | Branch / Metric | Count | Details |",
+                "| :--- | :--- | :---: | :--- |",
+                f"| **Identification (Databases)** | Records from databases & registers | {proto_id} | {proto_breakdown} |",
+                f"| **Identification (Other methods)** | Citation searching / Snowballing ({snow_seeds} seed(s)) | {snow_id} | {snow_breakdown}; hops: {hop_summary} |",
+                f"| **Identification (Other methods)** | Overlap with protocol search | {snow_overlap} | Already present in database branch (not double-counted) |",
+                f"| **Identification (Other methods)** | Unique records from snowballing | {snow_unique} | Discovered exclusively via citation tracking |",
+                f"| **Identification (Total)** | Total records identified | {total_id} | Databases: {proto_id} + Citation searching: {snow_id} |",
+            ]
+        else:
+            table_lines = [
+                "| PRISMA Stage | Metric | Count | Details |",
+                "| :--- | :--- | :---: | :--- |",
+                f"| **Identification** | Records identified from databases | {total_id} | {proto_breakdown} |",
+            ]
+        table_lines.extend([
             f"| **Identification** | Duplicate records removed | {dups} | Deduplicated by DOI / arXiv ID / normalized title |",
             f"| **Screening** | Records screened | {screened} | Records remaining after deduplication |",
             f"| **Screening** | Excluded by publication year (`--year-from`) | {ex_year} | Earlier than configured year cutoff |",
@@ -2087,7 +2410,7 @@ def render_prisma_summary(stats: dict[str, Any], lang: str = "en") -> str:
             f"| **Screening** | Excluded as retracted (`--exclude-retracted`) | {ex_ret} | Retracted works or retraction notices |",
             f"| **Screening** | Excluded by relevance / limit (`--limit`) | {ex_lim} | Truncated beyond per-query BM25/limit cap |",
             f"| **Included** | **Final studies included** | **{included}** | `full-text`: {ft_cnt}, `pdf-ready`: {pdf_cnt}, `abstract-only`: {abs_cnt} |",
-        ]
+        ])
         if preexisting > 0:
             table_lines.append(
                 f"| **Included** | Pre-existing entries retained from `references.bib` | +{preexisting} | Preserved across incremental updates |"
@@ -2098,13 +2421,33 @@ def render_prisma_summary(stats: dict[str, Any], lang: str = "en") -> str:
             )
         diagram_heading = "## PRISMA 2020 Flow Diagram (ASCII)"
 
-    db_lines = [f"  - {src}: n = {cnt}" for src, cnt in sorted(by_source.items())] or ["  - (none recorded)"]
+    db_lines = [f"  - {src}: n = {cnt}" for src, cnt in sorted(proto_by_source.items())] or ["  - (none recorded)"]
+    if has_snowball:
+        snow_lines = [
+            f"  - Seeds: {snow_seeds} | {snow_breakdown}",
+            f"  - By hop: {hop_summary}",
+            f"  - Overlap w/ databases: n = {snow_overlap} | Unique snowball: n = {snow_unique}",
+        ]
+        id_block = [
+            "+-------------------------------+   +-------------------------------+",
+            "| IDENTIFICATION (Databases)    |   | IDENTIFICATION (Other/Cite)   |",
+            f"|   Protocol search (n = {proto_id:<5}) |   |   Snowballing (n = {snow_id:<5})       |",
+            "+-------------------------------+   +-------------------------------+",
+            *db_lines,
+            *snow_lines,
+            f"                 Total identified = {total_id} (deduped across branches)",
+        ]
+    else:
+        id_block = [
+            "+------------------------------------------------------------------+",
+            f"| IDENTIFICATION: Records identified from databases (n = {total_id:<6})   |",
+            "+------------------------------------------------------------------+",
+            *db_lines,
+        ]
+
     ascii_lines = [
         "```text",
-        "+------------------------------------------------------------------+",
-        f"| IDENTIFICATION: Records identified from databases (n = {total_id:<6})   |",
-        "+------------------------------------------------------------------+",
-        *db_lines,
+        *id_block,
         "                                 |",
         f"                                 +---> Duplicates removed (n = {dups})",
         "                                 v",
@@ -2247,6 +2590,16 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="PRISMA summary filename inside --out-dir when --export-prisma is set (default: prisma_summary.md).",
     )
     parser.add_argument(
+        "--export-csv",
+        action="store_true",
+        help="Export UTF-8 BOM CSV for Excel/Rayyan/ASReview (<out-dir>/papers.csv).",
+    )
+    parser.add_argument(
+        "--csv-file",
+        default=CSV_FILE,
+        help="CSV filename inside --out-dir when --export-csv is set (default: papers.csv).",
+    )
+    parser.add_argument(
         "--check-links",
         action="store_true",
         help="Run HTTP HEAD link checks on every DOI/URL in <out-dir>/references.bib.",
@@ -2309,6 +2662,7 @@ def main(argv: list[str] | None = None) -> int:
     matrix_path = out_dir / args.matrix_file
     ris_path = out_dir / args.ris_file
     prisma_path = out_dir / args.prisma_file
+    csv_path = out_dir / args.csv_file
 
     if args.prune_bib:
         try:
@@ -2454,6 +2808,20 @@ def main(argv: list[str] | None = None) -> int:
             _write_text(ris_path, render_ris(existing_entries))
             print(f"Exported {len(existing_entries)} RIS record(s) -> {ris_path}")
             handled_standalone = True
+        if args.export_csv and existing_entries:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            _hydrate_entries_from_cache(
+                existing_entries, out_dir / CACHE_SUBDIR / "search_results.json"
+            )
+            csv_text = render_csv(
+                existing_entries,
+                existing_notes=parse_existing_matrix_notes(matrix_path),
+                papers_state=load_papers_state(out_dir),
+                style=args.style,
+            )
+            _write_csv_bom(csv_path, csv_text)
+            print(f"Exported {len(existing_entries)} CSV record(s) -> {csv_path}")
+            handled_standalone = True
         if args.export_prisma:
             has_prisma_inputs = (
                 (out_dir / CACHE_SUBDIR / SCREENING_STATS_FILE).exists()
@@ -2557,6 +2925,16 @@ def main(argv: list[str] | None = None) -> int:
     if args.export_ris:
         _write_text(ris_path, render_ris(merged_entries))
         print(f"Exported RIS: {ris_path}")
+
+    if args.export_csv:
+        csv_text = render_csv(
+            merged_entries,
+            existing_notes=updated_matrix_notes,
+            papers_state=load_papers_state(out_dir),
+            style=args.style,
+        )
+        _write_csv_bom(csv_path, csv_text)
+        print(f"Exported CSV: {csv_path}")
 
     if args.export_prisma:
         prisma_stats = collect_prisma_stats(

@@ -24,7 +24,8 @@ paper-research/<topic-slug>/       # One subfolder per distinct topic (prevents 
 ├── literature_matrix.md           # Compact 8-col matrix (auto-filled summaries, real OpenAlex/CORE metrics)
 ├── references.bib                 # Deduplicated, LaTeX-escaped BibTeX (canonical English)
 ├── papers.ris                     # Optional Zotero RIS export (--export-ris)
-├── prisma_summary.md              # Optional PRISMA 2020 summary & ASCII flow (--export-prisma)
+├── papers.csv                     # Optional UTF-8 BOM CSV for Excel/Rayyan/ASReview (--export-csv)
+├── prisma_summary.md              # Optional dual-branch PRISMA 2020 summary & ASCII flow (--export-prisma)
 ├── novelty_report.md              # Single novelty/gap report per topic (update in place; NO extra .md reports)
 ├── research_log.md                # Auto-appended search log (Timestamp | Query | Year | Tag | Sources | Kept)
 ├── drafts/                        # Create files ONLY when user explicitly asks to draft a section/paragraph
@@ -56,7 +57,7 @@ Decompose the idea into 2–4 English queries and run `search_papers.py` with `-
 python "<SKILL_DIR>/scripts/search_papers.py" --query "<query>" --source all --limit 10 --year-from 2021 --min-citations 5 --topic "<topic-slug>" --fetch-fulltext --out-dir paper-research
 python "<SKILL_DIR>/scripts/search_papers.py" --snowball "<doi_or_openalex_id>" --limit 10 --topic "<topic-slug>" --fetch-fulltext --append --out-dir paper-research
 ```
-Optional: `--source openreview` / `--source epmc` (or comma-separated with core sources), `--exclude-retracted`, `--fetch-pdf`, `--cache-ttl <days>`, `--clear-cache`, and `--doctor`. `--snowball` accepts DOI, OpenAlex ID, or arXiv ID. PDF downloads become `pdf-ready`; inspect them before treating them as read. All code uses Python stdlib only.
+Optional: `--source openreview` / `--source epmc` (or comma-separated with core sources), `--exclude-retracted`, `--fetch-pdf`, `--cache-ttl <days>`, `--clear-cache`, and `--doctor`. `--snowball` accepts DOI, OpenAlex ID, arXiv ID, or an approximate title (ambiguity-gated; use `--pick <index>` if ambiguous) with `--depth 1..3`, `--direction both|backward|forward`, `--max-per-hop`, and `--max-nodes`. PDF downloads become `pdf-ready`; inspect them before treating them as read. All code uses Python stdlib only.
 
 ### Phase 2 — Dedupe, BibTeX & Completed Matrix (Required Before Replying)
 ```bash
@@ -64,7 +65,7 @@ python "<SKILL_DIR>/scripts/build_bib.py" --out-dir paper-research --topic "<top
 python "<SKILL_DIR>/scripts/build_bib.py" --out-dir paper-research --topic "<topic-slug>" --notes-json "paper-research/<topic-slug>/.cache/notes_batch.json" --lang <vi|en|auto>
 ```
 - **Enriched matrix & optional flags:** `literature_matrix.md` auto-populates real abstract snippets (never leaving `Chưa phân tích` when abstracts exist). For deep surveys, override with `--notes-json` (`{cite_key: {method, limitations, relevance}}`); keep `[Inferred: Title + Snippet]` / `[NEEDS FULL-TEXT CHECK]` on `<250`-char snippets.
-- Optional: `--no-matrix`, `--export-matrix`, `--export-ris`, `--export-prisma`, `--check-links`, `--style ieee|apa|acm`, `--verify-draft`, and `--prune-bib <draft>`.
+- Optional: `--no-matrix`, `--export-matrix`, `--export-ris`, `--export-csv`, `--export-prisma`, `--check-links`, `--style ieee|apa|acm`, `--verify-draft`, and `--prune-bib <draft>`.
 
 ### Phase 3 — Two Modes: Quick Search vs. Novelty / Deep Survey
 - **Quick Search** (user only asks to find/list papers): stop after Phase 2 once `literature_matrix.md` is populated (skip creating `novelty_report.md`).

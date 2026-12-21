@@ -16,7 +16,8 @@
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 [![Dependencies: stdlib only](https://img.shields.io/badge/dependencies-stdlib%20only-brightgreen.svg)](#vì-sao-chọn-paper-research)
 [![Agent Skills Standard](https://img.shields.io/badge/Agent%20Skills-SKILL.md-8A2BE2.svg)](#cài-đặt-đa-ide)
-[![Tests: 81 Offline Passing](https://img.shields.io/badge/tests-81%20offline%20passing-success.svg)](#kiểm-thử--xác-minh)
+[![Tests: 88 Offline Passing](https://img.shields.io/badge/tests-88%20offline%20passing-success.svg)](#kiểm-thử--xác-minh)
+[![Featured in agentic-awesome-skills](https://img.shields.io/badge/featured%20in-agentic--awesome--skills-orange.svg)](https://github.com/sickn33/agentic-awesome-skills/tree/main/skills/paper-research)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](./LICENSE)
 
 [Dùng ngay](#chỉ-cần-hỏi-tự-nhiên) · [Cài đặt đa IDE](#cài-đặt-đa-ide) · [So sánh](#vì-sao-chọn-paper-research) · [Benchmark](#benchmark-thực-đo) · [Kiến trúc](#kiến-trúc-hệ-thống) · [CLI nâng cao](#hướng-dẫn-cli-nâng-cao)
@@ -25,7 +26,8 @@
 
 ---
 
-> **Đúc kết từ 55+ repo nghiên cứu mã nguồn mở:** `paper-research` chắt lọc các mẫu thiết kế xuất sắc nhất — và loại bỏ các lỗi phổ biến nhất — từ **55+ academic agent, MCP server, công cụ quản lý BibTeX và bộ `SKILL.md`** (xem phân tích chi tiết tại [references/benchmark_insights.md](./references/benchmark_insights.md)).
+> **Đúc kết từ 55+ repo nghiên cứu mã nguồn mở:** `paper-research` chắt lọc các mẫu thiết kế xuất sắc nhất — và loại bỏ các lỗi phổ biến nhất — từ **55+ academic agent, MCP server, công cụ quản lý BibTeX và bộ `SKILL.md`** (xem phân tích chi tiết tại [references/benchmark_insights.md](./references/benchmark_insights.md)).  
+> **Đã góp mặt trong [`sickn33/agentic-awesome-skills`](https://github.com/sickn33/agentic-awesome-skills/tree/main/skills/paper-research):** Được tích hợp vào danh mục skill cộng đồng (MIT, 100% Python stdlib).
 
 ---
 
@@ -69,7 +71,8 @@ Toàn bộ kết quả được gom gọn vào duy nhất 1 thư mục `paper-re
         ├── literature_matrix.md   # Bảng gọn 8 cột (tự trích tóm tắt thật + chỉ số OpenAlex/CORE)
         ├── references.bib         # BibTeX sạch, khử trùng lặp, escape LaTeX (chuẩn gốc tiếng Anh)
         ├── papers.ris             # Xuất Zotero / Mendeley định dạng RIS (tùy chọn)
-        ├── prisma_summary.md      # Bảng tổng hợp & sơ đồ luồng PRISMA 2020 (tùy chọn, --export-prisma)
+        ├── papers.csv             # Xuất CSV UTF-8 BOM cho Excel/Rayyan/ASReview (--export-csv)
+        ├── prisma_summary.md      # Bảng tổng hợp & sơ đồ luồng PRISMA 2020 2 nhánh (--export-prisma)
         ├── novelty_report.md      # 1 file đánh giá độ mới & research gap riêng theo từng chủ đề
         ├── research_log.md        # Nhật ký truy vấn giúp tái lập quá trình tìm kiếm
         ├── fulltext/              # Toàn văn Markdown trích từ arXiv HTML5 (thuần Python stdlib)
@@ -90,13 +93,13 @@ Phần lớn công cụ nghiên cứu học thuật mã nguồn mở thường g
 | **Không bắt buộc API key trả phí** | **Có** | Cần LLM API | Phần lớn | Một phần | Trả phí gói |
 | **Chuẩn mở `SKILL.md` chạy đa IDE** | **Có** | Không | Chỉ MCP | **Có** | Không |
 | **Quét đa nguồn thật (arXiv + OpenAlex + Crossref + OpenReview + Europe PMC)** | **Có** | S2 / local | **Có** | Một phần | Web search |
-| **Snowballing 2 chiều (tham khảo ngược + trích dẫn xuôi)** | **Có (OpenAlex)** | Không | Không | Một phần | Không |
+| **Snowballing 2 chiều (tham khảo ngược + trích dẫn xuôi)** | **Có (OpenAlex, 1–3 tầng)** | Không | Không | Một phần | Không |
 | **Trích toàn văn không dependency (arXiv HTML5 -> MD)** | **Có** | Cần thư viện PDF | Cần thư viện PDF | Tool ngoài | Trích đoạn web |
 | **Tự nâng cấp preprint -> bản xuất bản + `.bib` cộng dồn** | **Có** | Không | Không | Không | Không |
 | **Kiểm chứng trích dẫn cơ học + chặn bài `[RETRACTED]` & cảnh báo scope** | **Có** | RAG nội bộ | Không | Một phần | Không |
 | **Thống kê sàng lọc & xuất sơ đồ PRISMA 2020** | **Có** | Không | Không | Một phần | Không |
 | **Tự bám ngôn ngữ `vi` / `en` (giữ chuẩn `.bib`/`.ris`)** | **Có** | Chỉ qua prompt | Không | Không | Chỉ qua prompt |
-| **Unit test chạy 100% offline** | **Có (81 tests)** | Một phần | Một phần | Tùy skill | Không có |
+| **Unit test chạy 100% offline** | **Có (88 tests)** | Một phần | Một phần | Tùy skill | Không có |
 
 ---
 
@@ -106,13 +109,13 @@ Phần lớn công cụ nghiên cứu học thuật mã nguồn mở thường g
 
 | Chỉ số đo | Kết quả thực đo | Ý nghĩa thực tế |
 | :--- | :---: | :--- |
-| **Dung lượng context của `SKILL.md`** | **77 dòng** | Progressive disclosure giữ chi phí nạp skill rất thấp; chỉ đọc `references/` khi cần. |
+| **Dung lượng context của `SKILL.md`** | **78 dòng** | Progressive disclosure giữ chi phí nạp skill rất thấp; chỉ đọc `references/` khi cần. |
 | **Giảm token stdout so với JSON đầy đủ** | **622 tok vs. 7,383 tok (-91.6%)** | Stdout chỉ in gọn 1 dòng/bài, còn toàn bộ abstract giữ nguyên trong `.cache/` cho script. |
 | **Truy vấn live 3 nguồn (lần đầu / cold)** | **4.69 giây** | Retry/backoff thông minh, cô lập lỗi từng nguồn, không cần API key trả phí. |
 | **Truy vấn lặp lại cùng ngày (warm cache)** | **0.198 giây (nhanh hơn 23.7×)** | Tránh rate-limit và tăng tốc rõ rệt khi lặp lại các vòng lọc tài liệu. |
 | **Dedupe + BibTeX + Matrix 8 cột + IEEE + RIS** | **0.186 giây** | Gộp cộng dồn, giữ ghi chú tay, `cite_key` và chỉ số OpenAlex/CORE thật. |
 | **Trích toàn văn arXiv HTML5 (`--fetch-fulltext`)** | **26–49 KB Markdown sạch/bài** | Trích trực tiếp tiêu đề mục & công thức LaTeX `<math alttext>` bằng `html.parser` thuần stdlib. |
-| **Bộ unit test offline (`unittest`)** | **81/81 pass** | Fixture XML/JSON ổn định, chạy CI đồng nhất trên Linux, Windows và macOS. |
+| **Bộ unit test offline (`unittest`)** | **88/88 pass** | Fixture XML/JSON ổn định, chạy CI đồng nhất trên Linux, Windows và macOS. |
 
 ---
 
@@ -247,7 +250,7 @@ Mọi tính năng đều chạy ngay mà không cần key. Nếu chạy khảo s
 
 ```mermaid
 flowchart LR
-    U["Prompt tự nhiên (/paper-research)"] --> A["Agent Reasoning (SKILL.md · 77 dòng)"]
+    U["Prompt tự nhiên (/paper-research)"] --> A["Agent Reasoning (SKILL.md · 78 dòng)"]
     A -->|"1. Tự suy luận truy vấn & bộ lọc"| S["scripts/search_papers.py"]
     S -->|"Atom XML"| ARX["arXiv API"]
     S -->|"REST JSON + snowball + rút bài"| OAX["OpenAlex API"]
@@ -261,7 +264,8 @@ flowchart LR
     RAW --> B["scripts/build_bib.py"]
     B -->|"Dedupe + Preprint->Published + % [RETRACTED]"| BIB["paper-research/references.bib"]
     B -->|"--export-ris"| RIS["paper-research/papers.ris"]
-    B -->|"--export-prisma"| PRI["paper-research/prisma_summary.md"]
+    B -->|"--export-csv (UTF-8 BOM)"| CSV["paper-research/papers.csv"]
+    B -->|"--export-prisma (2 nhánh)"| PRI["paper-research/prisma_summary.md"]
     B -->|"8 cột + Chỉ số OpenAlex/CORE + Tóm tắt tự động + [RETRACTED]"| MAT["paper-research/literature_matrix.md"]
     BIB & MAT --> A
     A -->|"2. Novelty Report tại chỗ"| NOV["paper-research/novelty_report.md"]
@@ -285,6 +289,17 @@ flowchart LR
 
 ---
 
+## Demo tổng quan lai (1 hạt giống → trọn bộ file xuất)
+
+```bash
+# 1. Từ 1 DOI hoặc tiêu đề gần đúng + tìm kiếm từ khóa (snowballing 2 tầng, chống chu trình)
+python scripts/search_papers.py --query "RAG citation verification" --snowball "VeriCite Reliable Citations" --depth 2 --max-per-hop 25 --max-nodes 80 --topic rag-hybrid
+# 2. Lọc trùng, kiểm tra [RETRACTED] và xuất BibTeX + RIS + CSV (Excel/Rayyan) + PRISMA 2020 2 nhánh
+python scripts/build_bib.py --topic rag-hybrid --lang vi --export-ris --export-csv --export-prisma
+```
+
+---
+
 ## Hướng dẫn CLI nâng cao
 
 Cả 2 script đều có thể chạy độc lập trực tiếp từ terminal hoặc CI mà không cần agent.
@@ -303,12 +318,11 @@ python "scripts/search_papers.py" `
   --topic "rag-audit" `
   --fetch-fulltext
 
-# 2. Snowballing 2 chiều từ DOI, OpenAlex ID (W...) hoặc arXiv ID
+# 2. Snowballing 2 chiều nhiều tầng (DOI, OpenAlex ID, arXiv ID hoặc tiêu đề gần đúng)
 python "scripts/search_papers.py" `
   --snowball "arXiv:2401.12345" `
-  --limit 8 `
-  --tag "rag-snowball" `
-  --append
+  --depth 2 --direction both --max-per-hop 30 --max-nodes 100 `
+  --limit 8 --tag "rag-snowball" --append
 
 # 3. Quét hội nghị ML/AI trên OpenReview hoặc y sinh trên Europe PMC (+ tùy chọn lọc bài bị rút)
 python "scripts/search_papers.py" `
@@ -329,8 +343,8 @@ python "scripts/search_papers.py" `
 python "scripts/search_papers.py" --doctor
 python "scripts/search_papers.py" --clear-cache
 
-# 6. Khử trùng lặp, đổ phân tích vào matrix (--notes-json), chọn kiểu trích dẫn, xuất RIS & sơ đồ PRISMA 2020
-python "scripts/build_bib.py" --topic "rag-audit" --lang vi --style apa --notes-json "paper-research/rag-audit/.cache/notes_batch.json" --export-ris --export-prisma
+# 6. Khử trùng lặp, đổ phân tích vào matrix (--notes-json), chọn kiểu trích dẫn, xuất RIS, CSV & PRISMA 2020
+python "scripts/build_bib.py" --topic "rag-audit" --lang vi --style apa --notes-json "paper-research/rag-audit/.cache/notes_batch.json" --export-ris --export-csv --export-prisma
 
 # 7. Kiểm tra link DOI/URL trong paper-research/references.bib
 python "scripts/build_bib.py" --check-links
@@ -346,7 +360,7 @@ python "scripts/build_bib.py" --prune-bib "paper-research/drafts/related_work.te
 
 ## Kiểm thử & Xác minh
 
-Toàn bộ **81 unit test** chạy **100% offline** bằng fixture XML/JSON và được kiểm tra tự động qua GitHub Actions trên **Ubuntu 22.04, Windows và macOS** với Python **3.10, 3.12 và 3.13** ([.github/workflows/test.yml](./.github/workflows/test.yml)):
+Toàn bộ **88 unit test** chạy **100% offline** bằng fixture XML/JSON và được kiểm tra tự động qua GitHub Actions trên **Ubuntu 22.04, Windows và macOS** với Python **3.10, 3.12 và 3.13** ([.github/workflows/test.yml](./.github/workflows/test.yml)):
 
 ```bash
 python -m unittest discover -s tests -v
@@ -356,7 +370,7 @@ python -m unittest discover -s tests -v
 
 ```text
 paper-research/
-├── SKILL.md                          # Định nghĩa skill gọn 77 dòng (Antigravity / Claude / Codex / Cursor)
+├── SKILL.md                          # Định nghĩa skill gọn 78 dòng (Antigravity / Claude / Codex / Cursor)
 ├── README.md                         # Tài liệu tiếng Anh (mặc định)
 ├── README.vi.md                      # Tài liệu tiếng Việt
 ├── CHANGELOG.md                      # Lịch sử phiên bản
