@@ -30,6 +30,14 @@ TITLE_STOPWORDS = {
     "toward", "towards", "into", "over", "under", "about", "new", "novel",
 }
 
+TOPIC_STOPWORDS = TITLE_STOPWORDS | {
+    "search", "find", "paper", "papers", "study", "studies", "review", "survey",
+    "article", "articles", "recent", "latest", "research", "approach", "method",
+    "tim", "kiem", "bai", "bao", "nghien", "cuu", "tai", "lieu", "ve", "cua",
+    "cac", "cho", "va", "voi", "nhung", "trong", "tren", "mot", "moi", "nhat",
+    "giup", "toi", "hay", "phan", "tich", "tong", "quan", "kiem", "tra",
+}
+
 
 def write_text(path: Path, text: str, encoding: str = "utf-8", newline: str = "\n") -> None:
     """Write text with explicit newline handling on Python 3.10+."""
@@ -160,15 +168,79 @@ def slugify_topic(raw: str | None, max_len: int = 48) -> str:
     return slug
 
 
-def resolve_topic_out_dir(out_dir: str | Path, topic: str | None = None) -> Path:
-    """Resolve <out-dir>/<topic-slug> when topic is given, avoiding double-nesting."""
+def infer_topic_slug(
+    query: str | None = "",
+    snowball: str | None = "",
+    tag: str | None = "",
+    max_words: int = 4,
+    max_len: int = 40,
+) -> str:
+    """Derive a concise, portable kebab-case topic slug from tag, query, or snowball seed."""
+    if tag:
+        tag_slug = slugify_topic(tag, max_len=max_len)
+        if tag_slug:
+            return tag_slug
+
+    source_text = normalize_whitespace(query) or normalize_whitespace(snowball)
+    if source_text:
+        text = source_text.replace("đ", "d").replace("Đ", "D")
+        decomposed = unicodedata.normalize("NFKD", text)
+        ascii_only = decomposed.encode("ascii", "ignore").decode("ascii").lower()
+        tokens = [
+            tok for tok in re.findall(r"[a-z0-9]+", ascii_only)
+            if len(tok) >= 2 and tok not in TOPIC_STOPWORDS
+        ]
+        if not tokens:
+            tokens = [tok for tok in re.findall(r"[a-z0-9]+", ascii_only) if tok]
+        if tokens:
+            candidate = "-".join(tokens[:max_words])
+            if max_len > 0 and len(candidate) > max_len:
+                candidate = candidate[:max_len].rstrip("-")
+            if candidate:
+                return candidate
+    return "general"
+
+
+def resolve_topic_out_dir(
+    out_dir: str | Path,
+    topic: str | None = None,
+    *,
+    query: str | None = None,
+    snowball: str | None = None,
+    tag: str | None = None,
+) -> Path:
+    """Resolve <out-dir>/<topic-slug>, auto-inferring slug from query/snowball/tag when omitted."""
     base = Path(out_dir)
     slug = slugify_topic(topic)
+    if not slug and (query or snowball or tag):
+        slug = infer_topic_slug(query=query, snowball=snowball, tag=tag)
     if not slug:
         return base
     if base.name.lower() == slug:
         return base
     return base / slug
+
+
+def discover_latest_topic_dir(root_dir: str | Path) -> tuple[Path, str] | None:
+    """Return (subfolder_path, slug) for the most recently updated topic subfolder under root_dir."""
+    root = Path(root_dir)
+    if not root.exists() or not root.is_dir():
+        return None
+    candidates: list[tuple[float, Path, str]] = []
+    for child in root.iterdir():
+        if not child.is_dir() or child.name.startswith("."):
+            continue
+        cache_file = child / CACHE_SUBDIR / "search_results.json"
+        bib_file = child / EXPORTS_SUBDIR / "references.bib"
+        if cache_file.exists():
+            candidates.append((cache_file.stat().st_mtime, child, child.name))
+        elif bib_file.exists():
+            candidates.append((bib_file.stat().st_mtime, child, child.name))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    _, best_dir, best_slug = candidates[0]
+    return best_dir, best_slug
 
 
 def resolve_topic_layout(out_dir: str | Path, topic: str | None = None) -> dict[str, Path]:

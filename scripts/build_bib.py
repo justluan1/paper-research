@@ -32,6 +32,7 @@ from _common import (  # noqa: E402
     TITLE_STOPWORDS,
     USER_AGENT_BASE,
     build_user_agent as _build_user_agent,
+    discover_latest_topic_dir,
     extract_created_timestamp,
     extract_surname as _extract_surname,
     extract_title_keyword as _extract_title_keyword,
@@ -39,6 +40,7 @@ from _common import (  # noqa: E402
     format_md_metadata_block,
     format_timestamp_hm,
     generate_cite_key_from_parts,
+    infer_topic_slug,
     normalize_arxiv_id,
     normalize_doi,
     normalize_title,
@@ -2790,8 +2792,41 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
 
-    out_dir = resolve_topic_out_dir(args.out_dir, args.topic)
-    layout = resolve_topic_layout(out_dir, topic=args.topic)
+    base_dir = Path(args.out_dir)
+    effective_topic = args.topic
+    if effective_topic:
+        out_dir = resolve_topic_out_dir(base_dir, effective_topic)
+    elif (
+        (base_dir / CACHE_SUBDIR / "search_results.json").exists()
+        or (base_dir / "references.bib").exists()
+        or (base_dir / "literature_matrix.md").exists()
+    ):
+        # Preserve legacy flat workspace when files already live directly under --out-dir.
+        out_dir = base_dir
+    elif args.input:
+        # Infer topic subfolder from the first input JSON's metadata so outputs never spill to root.
+        first_input = Path(args.input[0])
+        inferred_slug = ""
+        if first_input.is_file():
+            try:
+                meta = (json.loads(first_input.read_text(encoding="utf-8")).get("metadata") or {})
+                inferred_slug = infer_topic_slug(
+                    query=str(meta.get("query") or ""),
+                    snowball=str(meta.get("snowball_seed") or ""),
+                    tag=str(meta.get("tag") or ""),
+                )
+            except (json.JSONDecodeError, OSError):
+                inferred_slug = "general"
+        effective_topic = inferred_slug or "general"
+        out_dir = resolve_topic_out_dir(base_dir, effective_topic)
+    else:
+        discovered = discover_latest_topic_dir(base_dir)
+        if discovered is not None:
+            out_dir, effective_topic = discovered
+        else:
+            out_dir = base_dir
+
+    layout = resolve_topic_layout(out_dir, topic=effective_topic)
     bib_path = layout["bib_path"] if args.bib_file == "references.bib" else (out_dir / args.bib_file)
     matrix_path = layout["matrix_path"] if args.matrix_file == "literature_matrix.md" else (out_dir / args.matrix_file)
     ris_path = layout["ris_path"] if args.ris_file == "papers.ris" else (layout["exports_dir"] / args.ris_file)
@@ -2806,7 +2841,7 @@ def main(argv: list[str] | None = None) -> int:
     read_matrix_path = matrix_path
     if not read_matrix_path.exists() and (out_dir / "literature_matrix.md").exists():
         read_matrix_path = out_dir / "literature_matrix.md"
-    topic_label = normalize_whitespace(args.topic) or out_dir.name
+    topic_label = normalize_whitespace(effective_topic) or out_dir.name
     now_hm = format_timestamp_hm()
 
     if args.prune_bib:

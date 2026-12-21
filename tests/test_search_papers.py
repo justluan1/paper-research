@@ -342,18 +342,21 @@ class TestSearchPapersFiltersCachePdfAndCLI(unittest.TestCase):
             self.assertNotIn("citation_verification pipeline for scientific RAG", stdout_text)
             self.assertNotIn("blocks hallucinated citations", stdout_text)
 
-            # research_log.md is auto-created and appended on each run (6 columns with Tag).
-            log_path = out_dir / "research_log.md"
+            # Without --topic, search_papers.py auto-creates paper-research/rag-verification/.
+            topic_dir = out_dir / "rag-verification"
+            log_path = topic_dir / "rag-verification_log.md"
             self.assertTrue(log_path.exists())
+            self.assertFalse((out_dir / "research_log.md").exists())
             log_lines = [ln for ln in log_path.read_text(encoding="utf-8").splitlines() if ln.startswith("|")]
             self.assertEqual(len(log_lines), 4)
             self.assertIn("| Timestamp (UTC) | Query | Year From | Tag | Results by Source | Papers Kept |", log_lines[0])
-            self.assertIn("| rag verification | - | - | arxiv:2 | 2 |", log_lines[2])
-            self.assertIn("| rag verification | - | - | openalex:2 | 2 |", log_lines[3])
+            self.assertIn("| rag verification | - | rag-verification | arxiv:2 | 2 |", log_lines[2])
+            self.assertIn("| rag verification | - | rag-verification | openalex:2 | 2 |", log_lines[3])
 
-            cache_file = out_dir / ".cache" / "search_results.json"
+            cache_file = topic_dir / ".cache" / "search_results.json"
             self.assertTrue(cache_file.exists())
             self.assertFalse((out_dir / "search_results.json").exists())
+            self.assertFalse((out_dir / ".cache" / "search_results.json").exists())
             saved = json.loads(cache_file.read_text(encoding="utf-8"))
             self.assertEqual(saved["metadata"]["run_count"], 2)
             self.assertEqual(len(saved["papers"]), 4)
@@ -383,13 +386,15 @@ class TestSearchPapersFiltersCachePdfAndCLI(unittest.TestCase):
                 )
             self.assertEqual(rc, 0)
 
-            saved = json.loads((out_dir / ".cache" / "search_results.json").read_text(encoding="utf-8"))
+            topic_dir = out_dir / "rag-audit"
+            saved = json.loads((topic_dir / ".cache" / "search_results.json").read_text(encoding="utf-8"))
             self.assertEqual(saved["metadata"]["tag"], "rag-audit")
             self.assertEqual(len(saved["papers"]), 1)
             self.assertEqual(saved["papers"][0]["tag"], "rag-audit")
 
-            log_text = (out_dir / "research_log.md").read_text(encoding="utf-8")
+            log_text = (topic_dir / "rag-audit_log.md").read_text(encoding="utf-8")
             self.assertIn("| rag verification | 2024 | rag-audit | arxiv:1 | 1 |", log_text)
+            self.assertFalse((out_dir / "research_log.md").exists())
 
     def test_snowball_doi_and_openalex_id_backward_forward_and_cache(self) -> None:
         seed_payload = json.dumps(
@@ -528,7 +533,7 @@ class TestSearchPapersFiltersCachePdfAndCLI(unittest.TestCase):
             self.assertIn("| openalex-forward | 10.1000/fwd.2025.2", stdout_text)
             self.assertIn("[CACHE HIT]", stdout_text)
 
-            log_text = (out_dir / "research_log.md").read_text(encoding="utf-8")
+            log_text = (out_dir / "snowball-seed" / "snowball-seed_log.md").read_text(encoding="utf-8")
             self.assertIn("snowball:10.18653/v1/2024.sdp-1.25", log_text)
             self.assertIn("snowball-seed", log_text)
             self.assertIn("openalex_backward:1, openalex_forward:1", log_text)
@@ -1082,7 +1087,7 @@ class TestV111SearchFeatures(unittest.TestCase):
                 sp, "rank_venue", side_effect=lambda venue, *a, **k: vr.conference_ranking(venue)
             ):
                 rc1 = sp.main(
-                    ["--query", "verification", "--source", "openreview", "--year-from", "2025", "--out-dir", str(out_dir)]
+                    ["--query", "verification", "--source", "openreview", "--year-from", "2025", "--topic", "stats-test", "--out-dir", str(out_dir)]
                 )
                 self.assertEqual(rc1, 0)
                 rc2 = sp.main(
@@ -1094,6 +1099,8 @@ class TestV111SearchFeatures(unittest.TestCase):
                         "--year-from",
                         "2023",
                         "--exclude-retracted",
+                        "--topic",
+                        "stats-test",
                         "--append",
                         "--out-dir",
                         str(out_dir),
@@ -1101,7 +1108,8 @@ class TestV111SearchFeatures(unittest.TestCase):
                 )
                 self.assertEqual(rc2, 0)
 
-            stats_path = out_dir / ".cache" / "screening_stats.json"
+            topic_dir = out_dir / "stats-test"
+            stats_path = topic_dir / ".cache" / "screening_stats.json"
             self.assertTrue(stats_path.exists())
             stats = json.loads(stats_path.read_text(encoding="utf-8"))
             self.assertEqual(len(stats["runs"]), 2)
@@ -1113,7 +1121,7 @@ class TestV111SearchFeatures(unittest.TestCase):
             self.assertEqual(totals["excluded_by_retraction"], 1)
             self.assertEqual(totals["retained_after_search"], 2)
 
-            self.assertEqual(sp.main(["--clear-cache", "--out-dir", str(out_dir)]), 0)
+            self.assertEqual(sp.main(["--clear-cache", "--topic", "stats-test", "--out-dir", str(out_dir)]), 0)
             self.assertFalse(stats_path.exists())
 
     def test_doctor_probes_all_five_free_sources(self) -> None:
@@ -1467,7 +1475,7 @@ class TestV111SearchFeatures(unittest.TestCase):
                 sp, "rank_venue", return_value="None"
             ):
                 self.assertEqual(
-                    sp.main(["--query", "hybrid", "--source", "openalex", "--limit", "5", "--out-dir", str(out_dir)]),
+                    sp.main(["--query", "hybrid", "--source", "openalex", "--limit", "5", "--topic", "hybrid", "--out-dir", str(out_dir)]),
                     0,
                 )
                 self.assertEqual(
@@ -1479,6 +1487,8 @@ class TestV111SearchFeatures(unittest.TestCase):
                             "backward",
                             "--limit",
                             "5",
+                            "--topic",
+                            "hybrid",
                             "--append",
                             "--out-dir",
                             str(out_dir),
@@ -1487,7 +1497,8 @@ class TestV111SearchFeatures(unittest.TestCase):
                     0,
                 )
 
-            saved = json.loads((out_dir / ".cache" / "search_results.json").read_text(encoding="utf-8"))
+            topic_dir = out_dir / "hybrid"
+            saved = json.loads((topic_dir / ".cache" / "search_results.json").read_text(encoding="utf-8"))
             by_doi = {p["doi"]: p for p in saved["papers"]}
             self.assertEqual(len(by_doi), 3)
             self.assertEqual(by_doi["10.1000/p1"]["discovery_method"], "protocol")
@@ -1495,7 +1506,7 @@ class TestV111SearchFeatures(unittest.TestCase):
             self.assertEqual(by_doi["10.1000/p3"]["discovery_method"], "snowball")
             self.assertEqual(by_doi["10.1000/p3"]["hop"], 1)
 
-            stats = json.loads((out_dir / ".cache" / "screening_stats.json").read_text(encoding="utf-8"))
+            stats = json.loads((topic_dir / ".cache" / "screening_stats.json").read_text(encoding="utf-8"))
             self.assertEqual(stats["protocol_totals"]["total_identified"], 2)
             self.assertEqual(stats["snowball_totals"]["seed_count"], 1)
             self.assertEqual(stats["snowball_totals"]["total_identified"], 2)

@@ -646,8 +646,9 @@ class TestV11BuildBibFeatures(unittest.TestCase):
                     bb.main(["--input", str(source), "--out-dir", tmp, "--style", "acm"]), 0
                 )
             self.assertIn("A Author. 2024. An ACM Style Paper. NeurIPS.", stdout_buf.getvalue())
-            matrix = (out_dir / "literature_matrix.md").read_text(encoding="utf-8")
+            matrix = (out_dir / "general" / "general_matrix.md").read_text(encoding="utf-8")
             self.assertIn("NeurIPS · CORE A*", matrix)
+            self.assertFalse((out_dir / "literature_matrix.md").exists())
 
     def test_matrix_static_conference_rank_and_preprint_clean_venue(self) -> None:
         conference = bb.BibEntry(cite_key="acl2024", venue="ACL 2024")
@@ -1397,6 +1398,80 @@ class TestV112NotesAndAbstractStates(unittest.TestCase):
                 0,
             )
             self.assertTrue((rag_dir / "exports" / "references_submission.bib").exists())
+
+    def test_no_topic_auto_creates_subfolder_and_never_dumps_to_root(self) -> None:
+        arxiv_bytes = (FIXTURES_DIR / "arxiv_sample.xml").read_bytes()
+        epmc_bytes = (FIXTURES_DIR / "epmc_sample.json").read_bytes()
+
+        def fake_fetch(url: str, headers=None, timeout: int = 15, **kwargs) -> bytes:
+            _ = (headers, timeout, kwargs)
+            return arxiv_bytes if "arxiv.org" in url else epmc_bytes
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root_out = Path(tmp) / "paper-research"
+            with mock.patch.object(sp, "fetch_url", side_effect=fake_fetch), mock.patch.object(
+                sp, "rank_venue", return_value="None"
+            ):
+                # Run 1: Vietnamese Counter-UAS query WITHOUT --topic.
+                self.assertEqual(
+                    sp.main(
+                        [
+                            "--query",
+                            "Tìm bài báo về drone cảm tử Counter-UAS",
+                            "--source",
+                            "arxiv",
+                            "--out-dir",
+                            str(root_out),
+                        ]
+                    ),
+                    0,
+                )
+                # Build WITHOUT --topic: auto-discovers the created subfolder and keeps exports/ inside.
+                with mock.patch.object(bb, "rank_venue", return_value="None"):
+                    self.assertEqual(
+                        bb.main(
+                            [
+                                "--out-dir",
+                                str(root_out),
+                                "--export-ris",
+                                "--export-csv",
+                                "--export-prisma",
+                            ]
+                        ),
+                        0,
+                    )
+
+                # Run 2: unrelated topic WITHOUT --topic creates a second distinct subfolder.
+                self.assertEqual(
+                    sp.main(
+                        [
+                            "--query",
+                            "clinical LLM hallucination",
+                            "--source",
+                            "epmc",
+                            "--out-dir",
+                            str(root_out),
+                        ]
+                    ),
+                    0,
+                )
+
+            # ZERO files may exist directly inside paper-research/ root!
+            root_files = [p.name for p in root_out.iterdir() if p.is_file()]
+            self.assertEqual(root_files, [])
+
+            subdirs = sorted(p.name for p in root_out.iterdir() if p.is_dir())
+            self.assertEqual(len(subdirs), 2)
+            cuas_slug = next(s for s in subdirs if "drone" in s)
+            clin_slug = next(s for s in subdirs if "clinical" in s)
+            self.assertNotEqual(cuas_slug, clin_slug)
+
+            cuas_dir = root_out / cuas_slug
+            self.assertTrue((cuas_dir / f"{cuas_slug}_matrix.md").exists())
+            self.assertTrue((cuas_dir / f"{cuas_slug}_log.md").exists())
+            for exp_name in ("references.bib", "papers.ris", "papers.csv", "prisma_summary.md"):
+                self.assertTrue((cuas_dir / "exports" / exp_name).exists(), exp_name)
+            self.assertTrue((root_out / clin_slug / f"{clin_slug}_log.md").exists())
 
     def test_merge_entries_combines_discovery_method_and_min_hop(self) -> None:
         p1 = bb.BibEntry(

@@ -41,6 +41,7 @@ from _common import (  # noqa: E402
     format_md_metadata_block,
     format_timestamp_hm,
     generate_cite_key_from_parts,
+    infer_topic_slug,
     normalize_arxiv_id,
     normalize_doi,
     normalize_whitespace,
@@ -3125,29 +3126,18 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
 
-    topic_slug = slugify_topic(args.topic)
-    clean_tag = normalize_whitespace(args.tag) or topic_slug
+    explicit_topic_slug = slugify_topic(args.topic)
     query_str = args.query.strip()
     snowball_str = args.snowball.strip() if args.snowball else ""
-
-    # Warn if running without --topic into a folder that already holds an unrelated query.
-    if not topic_slug and query_str:
-        existing_cache = out_dir / CACHE_SUBDIR / "search_results.json"
-        if existing_cache.exists():
-            try:
-                prev_meta = (json.loads(existing_cache.read_text(encoding="utf-8")).get("metadata") or {})
-                prev_query = str(prev_meta.get("query") or "").strip()
-                prev_tokens = {t for t in _tokens(prev_query) if len(t) >= 3}
-                curr_tokens = {t for t in _tokens(query_str) if len(t) >= 3}
-                if prev_query and prev_tokens and curr_tokens and not (prev_tokens & curr_tokens):
-                    suggested = slugify_topic(query_str, max_len=32) or "topic"
-                    print(
-                        f"  - [WARNING] Existing results in {out_dir} are for a different query "
-                        f"('{prev_query}'). Pass --topic {suggested} to isolate topics and avoid mixing/overwriting.",
-                        file=sys.stderr,
-                    )
-            except (json.JSONDecodeError, OSError):
-                pass
+    topic_slug = explicit_topic_slug or infer_topic_slug(
+        query=query_str, snowball=snowball_str, tag=args.tag
+    )
+    out_dir = resolve_topic_out_dir(args.out_dir, topic_slug)
+    clean_tag = normalize_whitespace(args.tag) or topic_slug
+    if not explicit_topic_slug:
+        print(
+            f"[AUTO TOPIC] Using {out_dir} (pass --topic <slug> to customize folder name)."
+        )
 
     search_result: dict[str, Any] | None = None
     snowball_result: dict[str, Any] | None = None
@@ -3315,7 +3305,9 @@ def main(argv: list[str] | None = None) -> int:
         append=args.append,
     )
     save_screening_stats(result=result, out_dir=out_dir, append=args.append)
-    log_path = append_research_log(result=result, out_dir=out_dir, topic=args.topic)
+    log_path = append_research_log(
+        result=result, out_dir=out_dir, topic=args.topic or topic_slug
+    )
 
     # Concise stdout summary (1 line/paper: cite_key | year | title | source | doi; abstracts stay in JSON).
     cache_tag = " [CACHE HIT]" if result["metadata"].get("cache_hit") else ""
