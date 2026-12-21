@@ -4,8 +4,8 @@
 
 # Academic Paper Outline, Novelty Report Template & Pre-Submission Checklist
 
-> **Usage:** Load this reference during **Phase 3 (Novelty Report)** and **Phase 4 (Academic Writing)**. Every empirical claim and citation must trace strictly to verified entries in `paper-research/references.bib`.
-> - **Anti-Sprawl Rule:** Always update/overwrite `paper-research/novelty_report.md` in place (never create extra loose reports such as `novelty_v2.md` or `gap_analysis.md`). Only create files in `paper-research/drafts/` when the user explicitly requests drafting a section or paragraph.
+> **Usage:** Load this reference during **Phase 3 (Novelty Report)** and **Phase 4 (Academic Writing)**. Every empirical claim and citation must trace strictly to verified entries in `paper-research/<topic-slug>/exports/references.bib` (or flat `paper-research/references.bib`).
+> - **Anti-Sprawl Rule:** Always update/overwrite `paper-research/<topic-slug>/<topic-slug>_report.md` in place (never create extra loose reports such as `novelty_v2.md` or `gap_analysis.md`). Only create files in `paper-research/<topic-slug>/drafts/` when the user explicitly requests drafting a section or paragraph.
 > - **Chat Presentation Rule:** Never dump long reports or full matrices into chat — present only a concise overview, top 3–5 closest papers (with 1–2 relevance points + 1 IEEE reference line each), verification status, and links to `paper-research/` files.
 >
 > **Language Policy (`vi` / `en`):** Adapt section prose and analytical commentary in `novelty_report.md`, `literature_matrix.md`, and `drafts/` to the primary language of the user's prompt (Vietnamese academic prose when prompted in Vietnamese, English academic prose when prompted in English, or the user's explicit language instruction). Even in Vietnamese outputs, **preserve verbatim** original paper titles, author names, venues, `cite_key`, `source_scope` (`full-text` / `abstract-only`), and standard technical terms. Never translate metadata in `references.bib` or `papers.ris`.

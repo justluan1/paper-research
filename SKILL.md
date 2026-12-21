@@ -20,18 +20,15 @@ Run evidence-grounded academic research inside a single `paper-research/` folder
 ## Output Layout & Anti-Sprawl Rule (`paper-research/<topic-slug>/`)
 
 ```text
-paper-research/<topic-slug>/       # One subfolder per distinct topic (prevents mixing & overwrites)
-├── literature_matrix.md           # Compact 8-col matrix (auto-filled summaries, real OpenAlex/CORE metrics)
-├── references.bib                 # Deduplicated, LaTeX-escaped BibTeX (canonical English)
-├── papers.ris                     # Optional Zotero RIS export (--export-ris)
-├── papers.csv                     # Optional UTF-8 BOM CSV for Excel/Rayyan/ASReview (--export-csv)
-├── prisma_summary.md              # Optional dual-branch PRISMA 2020 summary & ASCII flow (--export-prisma)
-├── novelty_report.md              # Single novelty/gap report per topic (update in place; NO extra .md reports)
-├── research_log.md                # Auto-appended search log (Timestamp | Query | Year | Tag | Sources | Kept)
-├── drafts/                        # Create files ONLY when user explicitly asks to draft a section/paragraph
+paper-research/<topic-slug>/       # 3-layer isolated layout per topic (prevents mixing & overwrites)
+├── <topic-slug>_report.md         # Single novelty/gap report per topic (update in place)
+├── <topic-slug>_matrix.md         # Compact 8-col matrix (metadata block, auto summaries, real metrics)
+├── <topic-slug>_log.md            # Auto-appended search log (metadata block + query history)
+├── exports/                       # references.bib, papers.ris, papers.csv, prisma_summary.md
 ├── fulltext/                      # Clean Markdown extracted from arXiv HTML5 (--fetch-fulltext)
 ├── pdfs/                          # Downloaded Open Access PDFs (<cite_key>.pdf, --fetch-pdf)
-└── .cache/                        # search_results.json, screening_stats.json, analysis_notes.json & cache
+├── drafts/                        # Create files ONLY when user explicitly asks to draft a section
+└── .cache/                        # search_results.json, screening_stats.json, analysis_notes.json
 ```
 
 ## Non-Negotiable Guardrails
@@ -69,7 +66,7 @@ python "<SKILL_DIR>/scripts/build_bib.py" --out-dir paper-research --topic "<top
 
 ### Phase 3 — Two Modes: Quick Search vs. Novelty / Deep Survey
 - **Quick Search** (user only asks to find/list papers): stop after Phase 2 once `literature_matrix.md` is populated (skip creating `novelty_report.md`).
-- **Novelty Check / Deep Survey** (user asks to evaluate an idea, find gaps, or review prior art): load Section 1 of [paper_outline.md](./references/paper_outline.md), read extracted `paper-research/<topic-slug>/fulltext/<cite_key>.md` (Experiments/Results) for top closest papers, and fill **every core section (1–6)** of `paper-research/<topic-slug>/novelty_report.md` in place using the 3-tier extraction rule (full-text verified metrics → explicit abstract testbed/findings `(abstract)` or `N/A (Survey/Theory)` → `[NEEDS FULL-TEXT CHECK]` only when truly absent).
+- **Novelty Check / Deep Survey** (user asks to evaluate an idea, find gaps, or review prior art): load Section 1 of [paper_outline.md](./references/paper_outline.md), read extracted `paper-research/<topic-slug>/fulltext/<cite_key>.md` (Experiments/Results) for top closest papers, and fill **every core section (1–6)** of `paper-research/<topic-slug>/<topic-slug>_report.md` in place using the 3-tier extraction rule (full-text verified metrics → explicit abstract testbed/findings `(abstract)` or `N/A (Survey/Theory)` → `[NEEDS FULL-TEXT CHECK]` only when truly absent).
 
 ### Phase 4 — Evidence-Locked Drafting (Only on Explicit Request)
 Only when the user explicitly requests drafting: load Sections 2–3 of [paper_outline.md](./references/paper_outline.md), write into `paper-research/<topic-slug>/drafts/<file>`, respect `abstract-only` limits, and verify until exit code `0`:

@@ -38,10 +38,13 @@ from _common import (  # noqa: E402
     TITLE_STOPWORDS,
     USER_AGENT_BASE,
     build_user_agent,
+    format_md_metadata_block,
+    format_timestamp_hm,
     generate_cite_key_from_parts,
     normalize_arxiv_id,
     normalize_doi,
     normalize_whitespace,
+    resolve_topic_layout,
     resolve_topic_out_dir,
     slugify_topic,
     to_ascii_slug as _to_ascii_slug,
@@ -2732,12 +2735,16 @@ def append_research_log(
     result: dict[str, Any],
     out_dir: Path,
     now_dt: datetime | None = None,
+    topic: str = "",
+    lang: str = "en",
 ) -> Path:
-    """Append a single concise search log entry to <out-dir>/research_log.md."""
+    """Append a single concise search log entry to <slug>_log.md (or research_log.md without topic)."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    log_path = out_dir / RESEARCH_LOG_FILE
+    layout = resolve_topic_layout(out_dir, topic=topic)
+    log_path = layout["log_path"]
     now = now_dt or datetime.now(timezone.utc)
     ts = now.strftime("%Y-%m-%d %H:%M:%SZ")
+    hm = format_timestamp_hm(now)
 
     meta = result.get("metadata") or {}
     query_cell = normalize_whitespace(str(meta.get("query") or "")).replace("|", r"\|")
@@ -2747,7 +2754,9 @@ def append_research_log(
     tag_cell = tag_val if tag_val else "-"
 
     source_parts: list[str] = []
+    source_names: list[str] = []
     for src, info in (result.get("source_status") or {}).items():
+        source_names.append(str(src))
         if info.get("status") == "error":
             source_parts.append(f"{src}:ERR")
         else:
@@ -2757,16 +2766,37 @@ def append_research_log(
     cache_suffix = " (cache)" if meta.get("cache_hit") else ""
 
     row = f"| {ts} | {query_cell} | {year_cell} | {tag_cell} | {sources_cell}{cache_suffix} | {kept_count} |\n"
+    topic_label = normalize_whitespace(topic) or normalize_whitespace(str(meta.get("tag") or "")) or "General Research"
+    sources_label = ", ".join(source_names) or "-"
     if not log_path.exists():
+        heading = "# Nhật ký Nghiên cứu" if lang == "vi" else "# Research Log"
+        meta_block = format_md_metadata_block(
+            topic_name=topic_label,
+            created_at=hm,
+            updated_at=hm,
+            lang=lang,
+            sources=sources_label,
+        )
         header = (
-            "# Research Log\n\n"
+            f"{heading}\n\n"
+            f"{meta_block}\n\n"
             "| Timestamp (UTC) | Query | Year From | Tag | Results by Source | Papers Kept |\n"
             "| :--- | :--- | :--- | :--- | :--- | :--- |\n"
         )
         _write_text(log_path, header + row)
     else:
-        with log_path.open("a", encoding="utf-8", newline="\n") as fh:
-            fh.write(row)
+        existing_text = log_path.read_text(encoding="utf-8")
+        if re.search(r"\*\*(?:Last updated|Cập nhật lần cuối):\*\*", existing_text):
+            existing_text = re.sub(
+                r"(\*\*(?:Last updated|Cập nhật lần cuối):\*\*\s*)\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}",
+                rf"\g<1>{hm}",
+                existing_text,
+                count=1,
+            )
+            _write_text(log_path, existing_text + row)
+        else:
+            with log_path.open("a", encoding="utf-8", newline="\n") as fh:
+                fh.write(row)
     return log_path
 
 
@@ -3285,7 +3315,7 @@ def main(argv: list[str] | None = None) -> int:
         append=args.append,
     )
     save_screening_stats(result=result, out_dir=out_dir, append=args.append)
-    log_path = append_research_log(result=result, out_dir=out_dir)
+    log_path = append_research_log(result=result, out_dir=out_dir, topic=args.topic)
 
     # Concise stdout summary (1 line/paper: cite_key | year | title | source | doi; abstracts stay in JSON).
     cache_tag = " [CACHE HIT]" if result["metadata"].get("cache_hit") else ""

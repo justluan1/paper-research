@@ -1311,16 +1311,72 @@ class TestV112NotesAndAbstractStates(unittest.TestCase):
                 )
 
             with mock.patch.object(bb, "rank_venue", return_value="None"):
-                self.assertEqual(bb.main(["--out-dir", str(root_out), "--topic", "RAG Audit"]), 0)
-                self.assertEqual(bb.main(["--out-dir", str(root_out), "--topic", "Clinical LLM"]), 0)
+                self.assertEqual(
+                    bb.main(
+                        [
+                            "--out-dir",
+                            str(root_out),
+                            "--topic",
+                            "RAG Audit",
+                            "--lang",
+                            "en",
+                            "--export-ris",
+                            "--export-csv",
+                            "--export-prisma",
+                        ]
+                    ),
+                    0,
+                )
+                self.assertEqual(
+                    bb.main(
+                        [
+                            "--out-dir",
+                            str(root_out),
+                            "--topic",
+                            "Clinical LLM",
+                            "--lang",
+                            "vi",
+                            "--export-ris",
+                            "--export-csv",
+                            "--export-prisma",
+                        ]
+                    ),
+                    0,
+                )
 
             rag_dir = root_out / "rag-audit"
             clin_dir = root_out / "clinical-llm"
-            self.assertTrue((rag_dir / "references.bib").exists())
-            self.assertTrue((clin_dir / "references.bib").exists())
 
-            rag_mat = (rag_dir / "literature_matrix.md").read_text(encoding="utf-8")
-            clin_mat = (clin_dir / "literature_matrix.md").read_text(encoding="utf-8")
+            # 3-layer layout: <slug>_matrix.md, <slug>_log.md at root; exports/* inside exports/.
+            self.assertTrue((rag_dir / "rag-audit_matrix.md").exists())
+            self.assertTrue((rag_dir / "rag-audit_log.md").exists())
+            for exp_name in ("references.bib", "papers.ris", "papers.csv", "prisma_summary.md"):
+                self.assertTrue((rag_dir / "exports" / exp_name).exists(), exp_name)
+                self.assertTrue((clin_dir / "exports" / exp_name).exists(), exp_name)
+            self.assertTrue((clin_dir / "clinical-llm_matrix.md").exists())
+            self.assertTrue((clin_dir / "clinical-llm_log.md").exists())
+
+            # Metadata headers present under H1 and as % comments at top of references.bib.
+            rag_mat = (rag_dir / "rag-audit_matrix.md").read_text(encoding="utf-8")
+            clin_mat = (clin_dir / "clinical-llm_matrix.md").read_text(encoding="utf-8")
+            self.assertIn("- **Topic:** RAG Audit", rag_mat)
+            self.assertIn("- **Created:**", rag_mat)
+            self.assertIn("- **Last updated:**", rag_mat)
+            self.assertIn("- **Chủ đề:** Clinical LLM", clin_mat)
+            self.assertIn("- **Ngày tạo:**", clin_mat)
+            self.assertIn("- **Cập nhật lần cuối:**", clin_mat)
+
+            rag_bib = (rag_dir / "exports" / "references.bib").read_text(encoding="utf-8")
+            self.assertIn("% Topic: RAG Audit", rag_bib)
+            self.assertIn("% Created:", rag_bib)
+            self.assertIn("% Last updated:", rag_bib)
+
+            rag_pri = (rag_dir / "exports" / "prisma_summary.md").read_text(encoding="utf-8")
+            self.assertIn("- **Topic:** RAG Audit", rag_pri)
+            clin_pri = (clin_dir / "exports" / "prisma_summary.md").read_text(encoding="utf-8")
+            self.assertIn("- **Chủ đề:** Clinical LLM", clin_pri)
+
+            # Isolation checks.
             self.assertIn("rostova2025grounded", rag_mat)
             self.assertIn("| rag-audit |", rag_mat)
             self.assertNotIn("patel2024clinical", rag_mat)
@@ -1328,6 +1384,19 @@ class TestV112NotesAndAbstractStates(unittest.TestCase):
             self.assertIn("patel2024clinical", clin_mat)
             self.assertIn("| clinical-llm |", clin_mat)
             self.assertNotIn("rostova2025grounded", clin_mat)
+
+            # --verify-draft and --prune-bib read/write against exports/ seamlessly.
+            draft = rag_dir / "draft.tex"
+            draft.write_text(r"See \cite{rostova2025grounded}.", encoding="utf-8")
+            self.assertEqual(
+                bb.main(["--out-dir", str(root_out), "--topic", "RAG Audit", "--verify-draft", str(draft)]),
+                0,
+            )
+            self.assertEqual(
+                bb.main(["--out-dir", str(root_out), "--topic", "RAG Audit", "--prune-bib", str(draft)]),
+                0,
+            )
+            self.assertTrue((rag_dir / "exports" / "references_submission.bib").exists())
 
     def test_merge_entries_combines_discovery_method_and_min_hop(self) -> None:
         p1 = bb.BibEntry(
