@@ -58,10 +58,10 @@ Optional: `--source openreview` / `--source epmc` (or comma-separated with core 
 
 ### Phase 2 — Dedupe, BibTeX & Completed Matrix (Required Before Replying)
 ```bash
-python "<SKILL_DIR>/scripts/build_bib.py" --out-dir paper-research --topic "<topic-slug>" --lang <vi|en|auto>
-python "<SKILL_DIR>/scripts/build_bib.py" --out-dir paper-research --topic "<topic-slug>" --notes-json "paper-research/<topic-slug>/.cache/notes_batch.json" --lang <vi|en|auto>
+python "<SKILL_DIR>/scripts/build_bib.py" --out-dir paper-research --topic "<topic-slug>" --lang <vi|en>
+python "<SKILL_DIR>/scripts/build_bib.py" --out-dir paper-research --topic "<topic-slug>" --notes-json "paper-research/<topic-slug>/.cache/notes_batch.json" --lang <vi|en> --strict-notes
 ```
-- **Enriched matrix & language lock:** Always pass `--lang vi` for Vietnamese prompts and `--lang en` for English prompts (CLI default is `en`). For `--lang vi`, you **MUST** run `--notes-json` with concise **Vietnamese** `method`/`limitations`/`relevance` (or `summary`) so `Tóm tắt / Ghi chú` never keeps raw English abstract snippets (`_[Chưa dịch sang tiếng Việt]_`). Keep `[Inferred: Title + Snippet]` / `[NEEDS FULL-TEXT CHECK]` on `<250`-char snippets.
+- **Blocking matrix gate:** Always pass `--lang vi` (Vietnamese) or `--lang en` (English; CLI default `en`). With `--lang vi`, write concise **Vietnamese** `method`/`limitations`/`relevance` (or `summary`) via `--notes-json` and re-run with `--strict-notes` until exit code is `0` (never reply while `_[Chưa dịch sang tiếng Việt]_` remains). Keep `[Inferred: Title + Snippet]` / `[NEEDS FULL-TEXT CHECK]` on `<250`-char snippets.
 - Optional: `--no-matrix`, `--export-matrix`, `--export-ris`, `--export-csv`, `--export-prisma`, `--check-links`, `--style ieee|apa|acm`, `--verify-draft`, and `--prune-bib <draft>`.
 
 ### Phase 3 — Two Modes: Quick Search vs. Novelty / Deep Survey

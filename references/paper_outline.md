@@ -150,7 +150,7 @@ Run through every gate before declaring a draft ready:
 
 ### 2. Khung `paper-research/novelty_report.md`
 1. **Kết luận độ mới (Executive Novelty Verdict):** Mức độ trùng lặp (`High` / `Moderate` / `Low` / `Inconclusive`), điểm khác biệt cốt lõi và rủi ro chính.
-2. **Bảng so sánh các bài gần nhất (Closest Prior Art):** `Cite Key`, `Year`, `Source Scope`, `Topic/Tag`, phương pháp, điểm trùng & khác biệt (đã bỏ 2 cột `Datasets / Benchmarks` và `Key Metrics` để tránh tràn nhãn `[NEEDS FULL-TEXT CHECK]` với bài `abstract-only`; chỉ nêu số liệu trong phần tổng quan khi đã xác minh từ `fulltext/` hoặc abstract).
+2. **Bảng so sánh các bài gần nhất (Closest Prior Art):** `Cite Key`, `Year`, `Source Scope`, `Topic/Tag`, `Core Method`, `Overlap with Proposed Idea`, `Concrete Difference` (chỉ nêu số liệu trong phần tổng quan khi đã xác minh từ `fulltext/` hoặc abstract).
 3. **Tổng quan bối cảnh (Landscape Synthesis):** Nhóm phương pháp chủ đạo, benchmark phổ biến và hạn chế lặp lại.
 4. **Khoảng trống nghiên cứu & đề xuất định vị (Research Gaps):** 2–4 hướng cải tiến cụ thể gắn với bằng chứng thực tế.
 5. **Lưu ý kiểm chứng & Danh mục tham khảo chuẩn IEEE.**

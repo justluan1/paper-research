@@ -2795,6 +2795,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
             "literature_matrix.md analytical columns cleanly and persist in .cache/analysis_notes.json."
         ),
     )
+    parser.add_argument(
+        "--strict-notes",
+        action="store_true",
+        help=(
+            "Exit with code 1 if any unanalyzed rows or untranslated raw English snippets "
+            "(under --lang vi) remain in the rendered matrix."
+        ),
+    )
     return parser
 
 
@@ -2973,6 +2981,7 @@ def main(argv: list[str] | None = None) -> int:
     # Allow standalone `--notes-json`, `--export-matrix`, `--export-ris`, and/or `--export-prisma`.
     if not input_files:
         handled_standalone = False
+        standalone_strict_failed = False
         if (args.notes_json or args.export_matrix) and existing_entries:
             out_dir.mkdir(parents=True, exist_ok=True)
             _hydrate_abstract_statuses_from_cache(
@@ -2999,9 +3008,13 @@ def main(argv: list[str] | None = None) -> int:
                 analysis_notes=cached_analysis_notes,
             )
             print(f"Updated literature matrix -> {matrix_path}")
-            _print_matrix_coverage_warnings(
+            standalone_cov = _print_matrix_coverage_warnings(
                 existing_entries, matrix_text, incoming_note_keys=incoming_note_keys
             )
+            if args.strict_notes and (
+                standalone_cov["unanalyzed_keys"] or standalone_cov["untranslated_vi_keys"]
+            ):
+                standalone_strict_failed = True
             handled_standalone = True
         if args.export_ris and existing_entries:
             ris_path.parent.mkdir(parents=True, exist_ok=True)
@@ -3048,6 +3061,11 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Exported PRISMA 2020 summary -> {prisma_path}")
                 handled_standalone = True
         if handled_standalone:
+            if standalone_strict_failed:
+                print(
+                    "Status: FAIL (--strict-notes: unanalyzed or untranslated Vietnamese matrix rows remain)"
+                )
+                return 1
             return 0
         print(
             f"Error: No input JSON files found (expected {out_dir / CACHE_SUBDIR / 'search_results.json'} or pass --input).",
@@ -3140,11 +3158,16 @@ def main(argv: list[str] | None = None) -> int:
     for upg_msg in upgraded_log:
         print(f"  {upg_msg}")
     print(f"Updated: {bib_path}")
+    combined_strict_failed = False
     if matrix_text:
         print(f"Updated: {matrix_path}")
-        _print_matrix_coverage_warnings(
+        combined_cov = _print_matrix_coverage_warnings(
             merged_entries, matrix_text, incoming_note_keys=incoming_note_keys
         )
+        if args.strict_notes and (
+            combined_cov["unanalyzed_keys"] or combined_cov["untranslated_vi_keys"]
+        ):
+            combined_strict_failed = True
     for entry in merged_entries:
         print(format_reference(entry, args.style))
 
@@ -3188,6 +3211,11 @@ def main(argv: list[str] | None = None) -> int:
             "PDFs downloaded (read full text before upgrading Source Scope to 'full-text'): "
             + ", ".join(pdf_ready)
         )
+    if combined_strict_failed:
+        print(
+            "Status: FAIL (--strict-notes: unanalyzed or untranslated Vietnamese matrix rows remain)"
+        )
+        return 1
     return 0
 
 

@@ -1474,6 +1474,74 @@ class TestV112NotesAndAbstractStates(unittest.TestCase):
                 self.assertTrue((cuas_dir / "exports" / exp_name).exists(), exp_name)
             self.assertTrue((root_out / clin_slug / f"{clin_slug}_log.md").exists())
 
+    def test_strict_notes_blocks_untranslated_vi_and_passes_after_notes_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "paper-research"
+            cache_dir = out_dir / "rag-vi" / ".cache"
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            (cache_dir / "search_results.json").write_text(
+                json.dumps(
+                    {
+                        "papers": [
+                            {
+                                "title": "English Abstract Paper",
+                                "authors": ["Ada Lovelace"],
+                                "year": 2024,
+                                "doi": "10.1000/en.2024",
+                                "abstract": "This paper proposes a rigorous verification pipeline for RAG citation grounding.",
+                                "source": "openalex",
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            # Without Vietnamese --notes-json, --strict-notes MUST fail with exit code 1.
+            with mock.patch.object(bb, "rank_venue", return_value="None"):
+                rc_fail = bb.main(
+                    ["--out-dir", str(out_dir), "--topic", "rag-vi", "--lang", "vi", "--strict-notes"]
+                )
+            self.assertEqual(rc_fail, 1)
+
+            notes_vi = cache_dir / "notes_vi.json"
+            notes_vi.write_text(
+                json.dumps(
+                    {
+                        "lovelace2024english": {
+                            "method": "Quy trình kiểm chứng trích dẫn RAG",
+                            "limitations": "Chưa mở rộng sang đa ngôn ngữ",
+                            "relevance": "Trực tiếp giải quyết kiểm chứng nguồn",
+                        }
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            with mock.patch.object(bb, "rank_venue", return_value="None"):
+                rc_ok = bb.main(
+                    [
+                        "--out-dir",
+                        str(out_dir),
+                        "--topic",
+                        "rag-vi",
+                        "--lang",
+                        "vi",
+                        "--notes-json",
+                        str(notes_vi),
+                        "--strict-notes",
+                    ]
+                )
+            self.assertEqual(rc_ok, 0)
+            mat = (out_dir / "rag-vi" / "rag-vi_matrix.md").read_text(encoding="utf-8")
+            self.assertNotIn("_[Chưa dịch sang tiếng Việt]_", mat)
+            self.assertIn("Quy trình kiểm chứng trích dẫn RAG", mat)
+
+        outline_text = (Path(__file__).resolve().parent.parent / "references" / "paper_outline.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertNotIn("Datasets / Benchmarks", outline_text)
+        self.assertNotIn("Key Metrics", outline_text)
+
     def test_merge_entries_combines_discovery_method_and_min_hop(self) -> None:
         p1 = bb.BibEntry(
             title="Shared Paper Title",
