@@ -357,6 +357,7 @@ class TestBuildBibCore(unittest.TestCase):
             self.assertNotIn("(Title)", vi_text)
             self.assertNotIn("_Chưa phân tích_", vi_text)
             self.assertIn("We propose an end-to-end citation_verification pipeline", vi_text)
+            self.assertIn("_[Chưa dịch sang tiếng Việt]_", vi_text)
             # Original English title & BibTeX/RIS remain canonical.
             self.assertIn("Retrieval-Augmented Verification: Stopping 100% of Citation Hallucinations & Drift", vi_text)
             bib_text = (out_dir / "references.bib").read_text(encoding="utf-8")

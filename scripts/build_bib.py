@@ -1451,7 +1451,11 @@ def render_literature_matrix(
         if not summary_cell and preserved_note:
             summary_cell = preserved_note
         if not summary_cell and entry.abstract:
-            summary_cell = _extract_abstract_snippet(entry.abstract)
+            snippet = _extract_abstract_snippet(entry.abstract)
+            if is_vi and snippet and detect_language(entry.abstract) != "vi":
+                summary_cell = f"_[Chưa dịch sang tiếng Việt]_ {snippet}"
+            else:
+                summary_cell = snippet
         if not summary_cell:
             summary_cell = (
                 no_abstract_placeholder
@@ -1511,6 +1515,7 @@ def summarize_matrix_coverage(
     unanalyzed_keys: list[str] = []
     no_abstract_keys: list[str] = []
     short_abstract_keys: list[str] = []
+    untranslated_vi_keys: list[str] = []
     entry_by_key = {e.cite_key: e for e in entries if e.cite_key}
 
     for raw_line in matrix_text.splitlines():
@@ -1533,6 +1538,8 @@ def summarize_matrix_coverage(
             unanalyzed_keys.append(key)
         elif any(c in {NO_ABSTRACT_PLACEHOLDER_EN, NO_ABSTRACT_PLACEHOLDER_VI} for c in analytical):
             no_abstract_keys.append(key)
+        elif any("_[Chưa dịch sang tiếng Việt]_" in c for c in analytical):
+            untranslated_vi_keys.append(key)
         if entry_by_key[key].abstract_status == "short" and scope != "full-text":
             short_abstract_keys.append(key)
 
@@ -1541,6 +1548,7 @@ def summarize_matrix_coverage(
         "unanalyzed_keys": unanalyzed_keys,
         "no_abstract_keys": no_abstract_keys,
         "short_abstract_keys": short_abstract_keys,
+        "untranslated_vi_keys": untranslated_vi_keys,
     }
 
 
@@ -2638,6 +2646,13 @@ def _print_matrix_coverage_warnings(
             f"  - [WARNING] Unanalyzed entries still needing --notes-json "
             f"({len(coverage['unanalyzed_keys'])}): "
             + ", ".join(coverage["unanalyzed_keys"])
+        )
+    if coverage["untranslated_vi_keys"]:
+        print(
+            f"  - [WARNING] Vietnamese matrix (--lang vi) still has raw English abstract snippet(s) — "
+            f"summarize in Vietnamese via --notes-json before replying "
+            f"({len(coverage['untranslated_vi_keys'])}): "
+            + ", ".join(coverage["untranslated_vi_keys"])
         )
     if coverage["no_abstract_keys"]:
         print(

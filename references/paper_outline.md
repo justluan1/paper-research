@@ -33,14 +33,11 @@ Use this structure when evaluating a user's research idea against retrieved lite
 - **Key Risk:** <Biggest threat to novelty or empirical validity>
 
 ## 2. Closest Prior Art Comparison
-| Cite Key | Year | Source Scope | Topic/Tag | Core Method | Datasets / Testbeds | Key Metrics / Findings | Overlap with Proposed Idea | Concrete Difference |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `key2024word` | 2024 | `full-text` / `abstract-only` | ... | ... | ... | ... | ... | ... |
+| Cite Key | Year | Source Scope | Topic/Tag | Core Method | Overlap with Proposed Idea | Concrete Difference |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `key2024word` | 2024 | `full-text` / `abstract-only` | ... | ... | ... | ... |
 
-> **3-Tier Extraction Rule for `Datasets / Testbeds` & `Key Metrics / Findings` (Zero Fabrication):**
-> 1. **`full-text` rows (arXiv HTML5 `paper-research/fulltext/<cite_key>.md` or inspected PDF):** Read the Experimental Setup / Results sections directly and populate exact verified datasets/testbeds, baselines, and quantitative metrics.
-> 2. **`abstract-only` rows:** Extract any dataset, hardware/simulation testbed, or metric **explicitly stated in the abstract** (append `(abstract)` to preserve provenance). For survey/review or theoretical proof papers where benchmarks do not apply, write `N/A (Survey)` or `N/A (Theoretical proof)`.
-> 3. **Use `[NEEDS FULL-TEXT CHECK]` ONLY** when an empirical `abstract-only` paper genuinely omits testbed details or quantitative metrics in its abstract — never spam it on surveys, theory proofs, or facts already present in the abstract.
+> **Evidence Grounding Note:** Keep the comparison table crisp and verified (only mention datasets or metrics inside the prose synthesis below when explicitly verified in retrieved `fulltext/<cite_key>.md` or abstracts — never fabricate missing values).
 
 ## 3. Landscape Synthesis
 - **Dominant Approaches:** Group retrieved papers into 2-4 methodological families, citing real keys (`\cite{...}` or `[Author, Year]`).
@@ -153,7 +150,7 @@ Run through every gate before declaring a draft ready:
 
 ### 2. Khung `paper-research/novelty_report.md`
 1. **Kết luận độ mới (Executive Novelty Verdict):** Mức độ trùng lặp (`High` / `Moderate` / `Low` / `Inconclusive`), điểm khác biệt cốt lõi và rủi ro chính.
-2. **Bảng so sánh các bài gần nhất (Closest Prior Art):** `Cite Key`, `Year`, `Source Scope`, `Topic/Tag`, phương pháp, `Datasets / Testbeds`, `Key Metrics / Findings`, điểm trùng & khác biệt. Áp dụng quy tắc 3 mức: (1) bài `full-text` đọc trực tiếp mục thực nghiệm trong `fulltext/<cite_key>.md` để lấy số liệu thật; (2) bài `abstract-only` trích rõ testbed/kết quả có nêu trong abstract kèm `(từ abstract)`, hoặc ghi `N/A (Survey / Lý thuyết)` với bài tổng quan/chứng minh; (3) chỉ ghi `[NEEDS FULL-TEXT CHECK]` khi là bài thực nghiệm mà abstract thật sự không nêu số liệu/testbed.
+2. **Bảng so sánh các bài gần nhất (Closest Prior Art):** `Cite Key`, `Year`, `Source Scope`, `Topic/Tag`, phương pháp, điểm trùng & khác biệt (đã bỏ 2 cột `Datasets / Benchmarks` và `Key Metrics` để tránh tràn nhãn `[NEEDS FULL-TEXT CHECK]` với bài `abstract-only`; chỉ nêu số liệu trong phần tổng quan khi đã xác minh từ `fulltext/` hoặc abstract).
 3. **Tổng quan bối cảnh (Landscape Synthesis):** Nhóm phương pháp chủ đạo, benchmark phổ biến và hạn chế lặp lại.
 4. **Khoảng trống nghiên cứu & đề xuất định vị (Research Gaps):** 2–4 hướng cải tiến cụ thể gắn với bằng chứng thực tế.
 5. **Lưu ý kiểm chứng & Danh mục tham khảo chuẩn IEEE.**
