@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented here.
 
+## [1.2.0] - 2026-12-24
+
+### Added
+- Hybrid systematic search and controlled multi-hop snowballing (`--snowball` with approximate title resolution, anti-hallucination match/margin gate, `--pick <index>`, `--depth 1..3`, `--direction both|backward|forward`, `--max-per-hop`, `--max-nodes`, `visited_ids` cycle protection, OpenAlex `|` batching with per-ID fallback, and BM25 prioritization between hops).
+- Dual-branch PRISMA 2020 screening telemetry and export (`--export-prisma`), separating *Identification via databases & registers* from *Identification via other methods (citation searching / snowballing)* without double-counting overlap.
+- Excel / Rayyan / ASReview CSV export (`--export-csv`, `--csv-file`, default `papers.csv`) using pure stdlib `csv`, UTF-8 BOM (`utf-8-sig`), 16 structured columns, RFC 4180 quoting, spreadsheet formula-injection guard, and consistent `retracted` status.
+- Standardized 3-layer topic layout (`paper-research/<topic-slug>/`) with `<slug>_report.md`, `<slug>_matrix.md`, `<slug>_log.md`, and `exports/` (`references.bib`, `papers.ris`, `papers.csv`, `prisma_summary.md`, `references_submission.bib`), plus metadata blocks under H1 and `%` headers in `exports/references.bib`.
+- Mandatory topic subfolder auto-inference (`infer_topic_slug()`) so outputs never dump directly into `paper-research/` even when `--topic` is omitted.
+- Blocking `--strict-notes` flag in `build_bib.py` and `_[Chưa dịch sang tiếng Việt]_` warnings for untranslated English abstract fallbacks under `--lang vi`.
+- Expanded deterministic offline unit test suite (90/90 passing) with `SKILL.md` trimmed to 75 lines.
+
+### Fixed
+- Enforced pure `en` / `vi` labels, headings, and ASCII PRISMA diagram text (default `--lang en`).
+- Removed sparse `Datasets / Benchmarks` and `Key Metrics` columns and leftover mentions from `references/paper_outline.md`.
+- Backported `url_host_is(url, domain)` hostname check and reused `build_user_agent()` in `scripts/_venue_rank.py`.
+- Simplified repository licensing to MIT-only (`CITATION.cff` removed).
+
 ## [1.1.2] - 2026-12-18
 
 ### Added
