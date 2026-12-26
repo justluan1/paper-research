@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Deduplicate paper metadata, build/merge references.bib and literature_matrix.md,
-export RIS (Zotero-ready), check DOI/URL links, and verify manuscript citations.
+"""Deduplicate paper metadata, build/merge exports/references.bib and <topic-slug>_matrix.md,
+export RIS/CSV/PRISMA, check DOI/URL links, and verify reports & manuscript citations.
 
-Uses only the Python 3 standard library. Supports safe incremental updates that
-preserve existing cite_keys, Source Scope tags, and analytical notes in
-literature_matrix.md.
+Uses only the Python 3 standard library. Supports canonical 3-layer topic layouts
+(`paper-research/<topic-slug>/`) with safe incremental updates preserving cite_keys,
+Source Scope tags, and analytical notes.
 """
 
 from __future__ import annotations
@@ -162,6 +162,31 @@ CSV_COLUMNS = (
 )
 SNOWBALL_SOURCES = {"openalex_backward", "openalex_forward"}
 _NUMERIC_CSV_RE = re.compile(r"^-?\d+(?:\.\d+)?$")
+NOTES_TEMPLATE_FILE = "notes_batch.json"
+REPORT_FORBIDDEN_COLUMNS = {
+    "datasets / benchmarks",
+    "datasets / testbeds",
+    "datasets",
+    "benchmarks",
+    "key metrics",
+    "key metrics / findings",
+    "metrics",
+    "bộ dữ liệu",
+    "bộ dữ liệu / benchmark",
+    "chỉ số chính",
+}
+REPORT_EXPECTED_COL_COUNT = 7
+UNTRANSLATED_VI_MARKER = "_[Chưa dịch sang tiếng Việt]_"
+REPORT_SECTION_RE = re.compile(
+    r"^#{2,3}\s+(?:\d+\.\s*)?(?:closest prior art|so sánh các bài gần nhất)",
+    re.IGNORECASE,
+)
+REPORT_PLACEHOLDER_MARKERS = (
+    "_TBD_",
+    "_Not analyzed yet_",
+    "_Chưa phân tích_",
+    UNTRANSLATED_VI_MARKER,
+)
 RESEARCH_LOG_FILE = "research_log.md"
 RETRACTED_COMMENT_RE = re.compile(r"^%\s*\[RETRACTED\](?:\s+(.*))?$", re.IGNORECASE)
 
@@ -1397,6 +1422,8 @@ def render_literature_matrix(
     created_at: str = "",
     updated_at: str = "",
     sources: str = "",
+    allow_untranslated: bool = False,
+    missing_vi_out: list[str] | None = None,
 ) -> str:
     """Render the compact 8-column Markdown literature matrix with auto-populated summaries & real venue metrics."""
     _ = style  # Reference styles remain printed cleanly to stdout and used in reports/drafts.
@@ -1453,7 +1480,12 @@ def render_literature_matrix(
         if not summary_cell and entry.abstract:
             snippet = _extract_abstract_snippet(entry.abstract)
             if is_vi and snippet and detect_language(entry.abstract) != "vi":
-                summary_cell = f"_[Chưa dịch sang tiếng Việt]_ {snippet}"
+                if missing_vi_out is not None:
+                    missing_vi_out.append(entry.cite_key)
+                if allow_untranslated:
+                    summary_cell = f"{UNTRANSLATED_VI_MARKER} {snippet}"
+                else:
+                    summary_cell = ""
             else:
                 summary_cell = snippet
         if not summary_cell:
@@ -1538,7 +1570,7 @@ def summarize_matrix_coverage(
             unanalyzed_keys.append(key)
         elif any(c in {NO_ABSTRACT_PLACEHOLDER_EN, NO_ABSTRACT_PLACEHOLDER_VI} for c in analytical):
             no_abstract_keys.append(key)
-        elif any("_[Chưa dịch sang tiếng Việt]_" in c for c in analytical):
+        elif any(UNTRANSLATED_VI_MARKER in c for c in analytical):
             untranslated_vi_keys.append(key)
         if entry_by_key[key].abstract_status == "short" and scope != "full-text":
             short_abstract_keys.append(key)
@@ -2626,6 +2658,185 @@ def render_prisma_summary(
     return "\n".join(lines)
 
 
+def _load_cache_off_topic_map(cache_results_path: Path | None) -> dict[str, bool]:
+    """Read off_topic_suspect flags from .cache/search_results.json keyed by DOI/arXiv/title/cite_key."""
+    mapping: dict[str, bool] = {}
+    if cache_results_path is None or not cache_results_path.exists():
+        return mapping
+    try:
+        payload = json.loads(cache_results_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return mapping
+    raw_papers = payload.get("papers") if isinstance(payload, dict) else payload
+    if not isinstance(raw_papers, list):
+        return mapping
+    for item in raw_papers:
+        if not isinstance(item, dict) or "off_topic_suspect" not in item:
+            continue
+        flag = bool(item.get("off_topic_suspect"))
+        for k_prefix, raw_val in (
+            ("doi", normalize_doi(str(item.get("doi") or ""))),
+            ("arxiv", normalize_arxiv_id(str(item.get("arxiv_id") or ""))),
+            ("title", normalize_title(str(item.get("title") or ""))),
+            ("key", normalize_whitespace(str(item.get("cite_key") or ""))),
+        ):
+            if raw_val:
+                mapping[f"{k_prefix}:{raw_val}"] = flag
+    return mapping
+
+
+def dump_notes_template(
+    entries: list[BibEntry],
+    out_dir: Path,
+    existing_notes: dict[str, dict[str, str]] | None = None,
+    cache_results_path: Path | None = None,
+    template_path: Path | None = None,
+) -> Path:
+    """Write <out-dir>/.cache/notes_batch.json pre-filled with every cite_key for fast agent completion."""
+    cache_dir = out_dir / CACHE_SUBDIR
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    target = template_path or (cache_dir / NOTES_TEMPLATE_FILE)
+    preserved = existing_notes or {}
+    off_topic_map = _load_cache_off_topic_map(cache_results_path)
+
+    template: dict[str, dict[str, Any]] = {}
+    for entry in entries:
+        if not entry.cite_key:
+            continue
+        prev = preserved.get(entry.cite_key) or {}
+        off_topic = (
+            off_topic_map.get(f"key:{entry.cite_key}")
+            if f"key:{entry.cite_key}" in off_topic_map
+            else off_topic_map.get(f"doi:{entry.doi}")
+            if entry.doi and f"doi:{entry.doi}" in off_topic_map
+            else off_topic_map.get(f"arxiv:{entry.arxiv_id}")
+            if entry.arxiv_id and f"arxiv:{entry.arxiv_id}" in off_topic_map
+            else off_topic_map.get(f"title:{normalize_title(entry.title)}")
+            if entry.title and f"title:{normalize_title(entry.title)}" in off_topic_map
+            else False
+        )
+        template[entry.cite_key] = {
+            "title": entry.title or "Untitled",
+            "year": entry.year,
+            "source_scope": entry.source_scope,
+            "abstract_status": entry.abstract_status or classify_abstract_status(entry.abstract),
+            "abstract": entry.abstract if entry.abstract else "NO_ABSTRACT",
+            "off_topic_suspect": bool(off_topic),
+            "method": prev.get("method", ""),
+            "limitations": prev.get("limitations", ""),
+            "relevance": prev.get("relevance", ""),
+        }
+
+    _write_text(target, json.dumps(template, indent=2, ensure_ascii=False) + "\n")
+    return target
+
+
+def verify_report(
+    report_path: Path,
+    bib_path: Path,
+    cache_results_path: Path | None = None,
+) -> dict[str, Any]:
+    """Validate Closest Prior Art table schema (exact 7 cols), cell hygiene, and cited keys."""
+    if not report_path.exists():
+        raise FileNotFoundError(f"Report file not found: {report_path}")
+    if not bib_path.exists():
+        raise FileNotFoundError(f"BibTeX file not found: {bib_path}")
+
+    report_text = report_path.read_text(encoding="utf-8")
+    bib_entries = parse_bibtex_text(bib_path.read_text(encoding="utf-8"))
+    bib_keys = {e.cite_key for e in bib_entries if e.cite_key}
+    retracted_keys = _collect_retracted_bib_keys(bib_entries, cache_results_path=cache_results_path)
+
+    lines = report_text.splitlines()
+    in_section = False
+    table_lines: list[str] = []
+    for raw in lines:
+        stripped = raw.strip()
+        if stripped.startswith("#"):
+            if in_section and table_lines:
+                break
+            in_section = bool(REPORT_SECTION_RE.match(stripped))
+            continue
+        if in_section:
+            if stripped.startswith("|") and stripped.endswith("|"):
+                table_lines.append(stripped)
+            elif table_lines and not stripped:
+                break
+
+    errors: list[str] = []
+    forbidden_headers: list[str] = []
+    table_keys: list[str] = []
+    fulltext_spam_cells = 0
+    placeholder_hits: list[str] = []
+
+    if not table_lines:
+        errors.append("Missing 'Closest Prior Art Comparison' Markdown table.")
+    else:
+        headers = [c.strip() for c in re.split(r"(?<!\\)\|", table_lines[0][1:-1])]
+        for h in headers:
+            if h.lower() in REPORT_FORBIDDEN_COLUMNS:
+                forbidden_headers.append(h)
+        if forbidden_headers:
+            errors.append(
+                "Forbidden column(s) found in Closest Prior Art table: "
+                + ", ".join(forbidden_headers)
+            )
+        if len(headers) != REPORT_EXPECTED_COL_COUNT:
+            errors.append(
+                f"Expected exact {REPORT_EXPECTED_COL_COUNT} columns in Closest Prior Art table, "
+                f"found {len(headers)}: {headers}"
+            )
+
+        body_rows = [
+            ln for ln in table_lines[1:]
+            if not set(ln.replace("|", "").replace(":", "").replace("-", "").strip()) == set()
+        ]
+        for row_line in body_rows:
+            cells = [c.strip() for c in re.split(r"(?<!\\)\|", row_line[1:-1])]
+            if not cells:
+                continue
+            key_candidate = cells[0].strip("` ")
+            if key_candidate and re.match(r"^[A-Za-z0-9][A-Za-z0-9_:-]*$", key_candidate):
+                table_keys.append(key_candidate)
+            for cell in cells:
+                if NEEDS_FULLTEXT_TAG.lower() in cell.lower():
+                    fulltext_spam_cells += 1
+                for marker in REPORT_PLACEHOLDER_MARKERS:
+                    if marker in cell:
+                        placeholder_hits.append(f"{key_candidate}: {marker}")
+
+        if fulltext_spam_cells > 0:
+            errors.append(
+                f"Found {fulltext_spam_cells} '{NEEDS_FULLTEXT_TAG}' cell(s) in Closest Prior Art table "
+                "(keep table strictly to verified 7 columns; omit unverified metrics)."
+            )
+        if placeholder_hits:
+            errors.append(
+                "Unfinished placeholder(s) found in Closest Prior Art table: "
+                + ", ".join(placeholder_hits[:10])
+            )
+
+    inline_keys = extract_draft_citations(report_text)
+    all_keys = list(dict.fromkeys(table_keys + inline_keys))
+    missing_keys = [k for k in all_keys if k not in bib_keys]
+    retracted_cited = [k for k in all_keys if k in retracted_keys]
+    if missing_keys:
+        errors.append("Cited key(s) missing from references.bib: " + ", ".join(missing_keys))
+    if retracted_cited:
+        errors.append("Cited RETRACTED key(s): " + ", ".join(retracted_cited))
+
+    return {
+        "ok": len(errors) == 0,
+        "errors": errors,
+        "forbidden_headers": forbidden_headers,
+        "fulltext_spam_cells": fulltext_spam_cells,
+        "placeholder_hits": placeholder_hits,
+        "table_keys": table_keys,
+        "missing_keys": missing_keys,
+        "retracted_cited": retracted_cited,
+    }
+
+
 def _print_matrix_coverage_warnings(
     entries: list[BibEntry],
     matrix_text: str,
@@ -2673,8 +2884,8 @@ def _print_matrix_coverage_warnings(
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
-            "Build/merge references.bib and literature_matrix.md in paper-research/, "
-            "export Zotero RIS, check DOI/URL links, or verify draft citations."
+            "Build/merge paper-research/<topic-slug>/exports/references.bib and <topic-slug>_matrix.md, "
+            "export RIS/CSV/PRISMA, check DOI/URL links, and verify reports or draft citations."
         )
     )
     parser.add_argument(
@@ -2792,7 +3003,23 @@ def build_arg_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help=(
             "Path to a JSON file mapping {cite_key: {method, limitations, relevance}} to populate "
-            "literature_matrix.md analytical columns cleanly and persist in .cache/analysis_notes.json."
+            "<topic-slug>_matrix.md analytical notes cleanly and persist in .cache/analysis_notes.json."
+        ),
+    )
+    parser.add_argument(
+        "--dump-notes-template",
+        action="store_true",
+        help=(
+            "Write paper-research/<topic-slug>/.cache/notes_batch.json pre-filled with every cite_key, "
+            "title, abstract (or NO_ABSTRACT), and off_topic_suspect flag."
+        ),
+    )
+    parser.add_argument(
+        "--allow-untranslated",
+        action="store_true",
+        help=(
+            "Opt out of the default strict --lang vi gate (allows writing "
+            "_[Chưa dịch sang tiếng Việt]_ fallback snippets with exit code 0)."
         ),
     )
     parser.add_argument(
@@ -2800,7 +3027,16 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help=(
             "Exit with code 1 if any unanalyzed rows or untranslated raw English snippets "
-            "(under --lang vi) remain in the rendered matrix."
+            "remain (now enabled automatically for --lang vi unless --allow-untranslated is passed)."
+        ),
+    )
+    parser.add_argument(
+        "--verify-report",
+        default=None,
+        metavar="REPORT",
+        help=(
+            "Validate a <topic-slug>_report.md Closest Prior Art table (exact 7 columns, no forbidden "
+            "benchmark/metrics columns, no placeholder spam, all cite_keys present in references.bib)."
         ),
     )
     return parser
@@ -2880,6 +3116,27 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         print(f"Exported {len(selected)} cited reference(s) -> {submission_bib_path}")
         return 0
+
+    if args.verify_report:
+        try:
+            report_check = verify_report(
+                Path(args.verify_report),
+                read_bib_path,
+                cache_results_path=out_dir / CACHE_SUBDIR / "search_results.json",
+            )
+        except FileNotFoundError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+
+        print(f"Report Verification for {args.verify_report} against {read_bib_path}:")
+        print(f"  - Table cite_keys checked: {len(report_check['table_keys'])}")
+        for err_msg in report_check["errors"]:
+            print(f"  - [FAIL] {err_msg}")
+        if report_check["ok"]:
+            print("Status: PASS (7-column schema clean and all citations verified)")
+            return 0
+        print("Status: FAIL (report schema or citation errors detected)")
+        return 1
 
     if args.verify_draft:
         try:
@@ -2978,10 +3235,22 @@ def main(argv: list[str] | None = None) -> int:
             existing_notes=cached_analysis_notes,
         )
 
-    # Allow standalone `--notes-json`, `--export-matrix`, `--export-ris`, and/or `--export-prisma`.
+    # Allow standalone `--dump-notes-template`, `--notes-json`, `--export-matrix`, `--export-ris`, `--export-csv`, `--export-prisma`.
     if not input_files:
         handled_standalone = False
         standalone_strict_failed = False
+        if args.dump_notes_template and existing_entries:
+            _hydrate_entries_from_cache(
+                existing_entries, out_dir / CACHE_SUBDIR / "search_results.json"
+            )
+            tpl_path = dump_notes_template(
+                entries=existing_entries,
+                out_dir=out_dir,
+                existing_notes=cached_analysis_notes,
+                cache_results_path=out_dir / CACHE_SUBDIR / "search_results.json",
+            )
+            print(f"Wrote notes template ({len(existing_entries)} entries) -> {tpl_path}")
+            handled_standalone = True
         if (args.notes_json or args.export_matrix) and existing_entries:
             out_dir.mkdir(parents=True, exist_ok=True)
             _hydrate_abstract_statuses_from_cache(
@@ -2989,6 +3258,8 @@ def main(argv: list[str] | None = None) -> int:
             )
             existing_matrix_notes = parse_existing_matrix_notes(read_matrix_path)
             effective_lang = resolve_language(args.lang, read_matrix_path, [])
+            strict_vi_default = effective_lang == "vi" and not args.allow_untranslated
+            missing_vi_keys: list[str] = []
             matrix_text = render_literature_matrix(
                 existing_entries,
                 existing_notes=existing_matrix_notes,
@@ -2999,22 +3270,36 @@ def main(argv: list[str] | None = None) -> int:
                 created_at=extract_created_timestamp(read_matrix_path) or now_hm,
                 updated_at=now_hm,
                 sources=_collect_entry_sources(existing_entries),
+                allow_untranslated=args.allow_untranslated,
+                missing_vi_out=missing_vi_keys,
             )
-            _write_text(matrix_path, matrix_text)
-            save_papers_state(
-                out_dir=out_dir,
-                entries=existing_entries,
-                existing_notes=parse_existing_matrix_notes(matrix_path),
-                analysis_notes=cached_analysis_notes,
-            )
-            print(f"Updated literature matrix -> {matrix_path}")
-            standalone_cov = _print_matrix_coverage_warnings(
-                existing_entries, matrix_text, incoming_note_keys=incoming_note_keys
-            )
-            if args.strict_notes and (
-                standalone_cov["unanalyzed_keys"] or standalone_cov["untranslated_vi_keys"]
-            ):
+            if strict_vi_default and missing_vi_keys:
+                print(
+                    f"  - [ERROR] Vietnamese matrix (--lang vi) blocked: {len(missing_vi_keys)} row(s) "
+                    "still lack Vietnamese summaries (no raw English snippet written): "
+                    + ", ".join(missing_vi_keys)
+                )
+                print(
+                    f"  - [HINT] Run with --dump-notes-template, fill Vietnamese notes in "
+                    f"{out_dir / CACHE_SUBDIR / NOTES_TEMPLATE_FILE}, then pass --notes-json."
+                )
                 standalone_strict_failed = True
+            else:
+                _write_text(matrix_path, matrix_text)
+                save_papers_state(
+                    out_dir=out_dir,
+                    entries=existing_entries,
+                    existing_notes=parse_existing_matrix_notes(matrix_path),
+                    analysis_notes=cached_analysis_notes,
+                )
+                print(f"Updated literature matrix -> {matrix_path}")
+                standalone_cov = _print_matrix_coverage_warnings(
+                    existing_entries, matrix_text, incoming_note_keys=incoming_note_keys
+                )
+                if (args.strict_notes or strict_vi_default) and (
+                    standalone_cov["unanalyzed_keys"] or standalone_cov["untranslated_vi_keys"]
+                ):
+                    standalone_strict_failed = True
             handled_standalone = True
         if args.export_ris and existing_entries:
             ris_path.parent.mkdir(parents=True, exist_ok=True)
@@ -3120,7 +3405,10 @@ def main(argv: list[str] | None = None) -> int:
         existing_notes=existing_notes,
         analysis_notes=cached_analysis_notes,
     )
+    strict_vi_default = effective_lang == "vi" and not args.allow_untranslated
+    missing_vi_keys: list[str] = []
     matrix_text = ""
+    matrix_blocked = False
     if not args.no_matrix or args.export_matrix:
         matrix_text = render_literature_matrix(
             merged_entries,
@@ -3132,15 +3420,33 @@ def main(argv: list[str] | None = None) -> int:
             created_at=extract_created_timestamp(read_matrix_path) or now_hm,
             updated_at=now_hm,
             sources=sources_summary,
+            allow_untranslated=args.allow_untranslated,
+            missing_vi_out=missing_vi_keys,
         )
-        _write_text(matrix_path, matrix_text)
-        updated_matrix_notes = parse_existing_matrix_notes(matrix_path)
+        if strict_vi_default and missing_vi_keys:
+            matrix_blocked = True
+            papers_state = load_papers_state(out_dir)
+            updated_matrix_notes = {
+                k: (v["source_scope"], v["tag"], "", "", "")
+                for k, v in papers_state.items()
+            }
+        else:
+            _write_text(matrix_path, matrix_text)
+            updated_matrix_notes = parse_existing_matrix_notes(matrix_path)
     else:
         papers_state = load_papers_state(out_dir)
         updated_matrix_notes = {
             k: (v["source_scope"], v["tag"], "", "", "")
             for k, v in papers_state.items()
         }
+    if args.dump_notes_template:
+        tpl_path = dump_notes_template(
+            entries=merged_entries,
+            out_dir=out_dir,
+            existing_notes=cached_analysis_notes,
+            cache_results_path=out_dir / CACHE_SUBDIR / "search_results.json",
+        )
+        print(f"Wrote notes template ({len(merged_entries)} entries) -> {tpl_path}")
     update_screening_build_summary(
         out_dir=out_dir,
         merged_entries=merged_entries,
@@ -3159,12 +3465,23 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  {upg_msg}")
     print(f"Updated: {bib_path}")
     combined_strict_failed = False
-    if matrix_text:
+    if matrix_blocked:
+        print(
+            f"  - [ERROR] Vietnamese matrix (--lang vi) blocked: {len(missing_vi_keys)} row(s) "
+            "still lack Vietnamese summaries (no raw English snippet written): "
+            + ", ".join(missing_vi_keys)
+        )
+        print(
+            f"  - [HINT] Run with --dump-notes-template, fill Vietnamese notes in "
+            f"{out_dir / CACHE_SUBDIR / NOTES_TEMPLATE_FILE}, then pass --notes-json."
+        )
+        combined_strict_failed = True
+    elif matrix_text:
         print(f"Updated: {matrix_path}")
         combined_cov = _print_matrix_coverage_warnings(
             merged_entries, matrix_text, incoming_note_keys=incoming_note_keys
         )
-        if args.strict_notes and (
+        if (args.strict_notes or strict_vi_default) and (
             combined_cov["unanalyzed_keys"] or combined_cov["untranslated_vi_keys"]
         ):
             combined_strict_failed = True
@@ -3213,7 +3530,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     if combined_strict_failed:
         print(
-            "Status: FAIL (--strict-notes: unanalyzed or untranslated Vietnamese matrix rows remain)"
+            "Status: FAIL (unanalyzed or untranslated Vietnamese matrix rows remain; pass --allow-untranslated to opt out)"
         )
         return 1
     return 0

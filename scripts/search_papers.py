@@ -19,6 +19,7 @@ import json
 import math
 import os
 from pathlib import Path
+import random
 import re
 import sys
 import time
@@ -172,11 +173,12 @@ def fetch_url(
     url: str,
     headers: dict[str, str] | None = None,
     timeout: int = 15,
-    max_retries: int = 2,
-    backoff_base: float = 1.5,
+    max_retries: int = 3,
+    backoff_base: float = 2.0,
     sleep_fn: Callable[[float], None] | None = None,
 ) -> bytes:
-    """Fetch raw bytes from a URL with retry and backoff on transient errors."""
+    """Fetch raw bytes from a URL with exponential backoff retry on transient/429 errors."""
+    use_jitter = sleep_fn is None
     sleep = sleep_fn or time.sleep
     req_headers = {"User-Agent": build_user_agent()}
     if headers:
@@ -194,14 +196,19 @@ def fetch_url(
                 raise
             retry_after = exc.headers.get("Retry-After") if exc.headers else None
             delay = backoff_base * (2**attempt)
-            if retry_after and retry_after.isdigit():
-                delay = min(float(retry_after), 10.0)
+            if use_jitter:
+                delay += random.uniform(0.0, 0.5)
+            if retry_after and retry_after.strip().isdigit():
+                delay = min(float(retry_after.strip()), 15.0)
             sleep(delay)
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             last_error = exc
             if attempt >= max_retries:
                 raise
-            sleep(backoff_base * (2**attempt))
+            delay = backoff_base * (2**attempt)
+            if use_jitter:
+                delay += random.uniform(0.0, 0.5)
+            sleep(delay)
 
     assert last_error is not None
     raise last_error
@@ -2833,6 +2840,29 @@ def rerank_bm25(query: str, papers: list[dict[str, Any]]) -> list[dict[str, Any]
     return [paper for _, paper in sorted(enumerate(papers), key=lambda item: (-scores[item[0]], item[0]))]
 
 
+def flag_off_topic_records(query: str, papers: list[dict[str, Any]]) -> int:
+    """Flag query-retrieved papers with zero meaningful query-token overlap in title+abstract."""
+    query_tokens = {
+        tok for tok in _tokens(query)
+        if len(tok) >= 3 and tok not in TITLE_STOPWORDS
+    }
+    if not query_tokens or not papers:
+        return 0
+    flagged = 0
+    for paper in papers:
+        dm = str(paper.get("discovery_method") or "protocol").lower()
+        if dm == "snowball":
+            paper.setdefault("off_topic_suspect", False)
+            continue
+        haystack = set(_tokens(f"{paper.get('title', '')} {paper.get('abstract', '')}"))
+        overlap = query_tokens & haystack
+        is_off_topic = len(overlap) == 0
+        paper["off_topic_suspect"] = is_off_topic
+        if is_off_topic:
+            flagged += 1
+    return flagged
+
+
 def format_paper_summary_line(
     cite_key: str,
     paper: dict[str, Any],
@@ -2865,6 +2895,8 @@ def format_paper_summary_line(
     tags: list[str] = []
     if is_retracted:
         tags.append("[RETRACTED]")
+    if paper.get("off_topic_suspect"):
+        tags.append("[OFF-TOPIC?]")
     if paper.get("local_fulltext"):
         tags.append("[FULLTEXT]")
     if paper.get("local_pdf"):
@@ -3245,12 +3277,15 @@ def main(argv: list[str] | None = None) -> int:
         assert (search_result or snowball_result) is not None
         result = search_result if search_result is not None else snowball_result  # type: ignore[assignment]
 
+    off_topic_count = 0
     if query_str and snowball_result is not None:
         result["papers"] = rerank_bm25(query_str, result["papers"])
+        off_topic_count = flag_off_topic_records(query_str, result["papers"])
         result["metadata"]["total_retrieved"] = len(result["papers"])
     elif query_str:
         pre_limit_count = len(result["papers"])
         result["papers"] = rerank_bm25(query_str, result["papers"])[:args.limit]
+        off_topic_count = flag_off_topic_records(query_str, result["papers"])
         result["metadata"]["total_retrieved"] = len(result["papers"])
         if isinstance(result["metadata"].get("screening"), dict):
             result["metadata"]["screening"]["excluded_by_limit"] = (
@@ -3333,6 +3368,11 @@ def main(argv: list[str] | None = None) -> int:
             f"PDFs: downloaded={pdf_summary['downloaded']}, "
             f"skipped={pdf_summary['skipped']}, failed={pdf_summary['failed']} "
             f"(read downloaded PDFs before upgrading Source Scope to 'full-text')"
+        )
+    if off_topic_count > 0:
+        print(
+            f"  - [WARNING] {off_topic_count} result(s) marked [OFF-TOPIC?] (0 query-token overlap) "
+            "— review/prune in notes_batch.json before synthesizing gaps."
         )
     print(f"Saved {result['metadata']['total_retrieved']} paper(s) (full abstracts in JSON) -> {out_path}")
     print(f"Logged run -> {log_path}")

@@ -34,12 +34,12 @@ paper-research/<topic-slug>/       # 3-layer isolated layout per topic (prevents
 ## Non-Negotiable Guardrails
 
 1. **Silent Parameter Inference & Mandatory Topic Subfolder:** Users speak naturally without CLI flags. Silently infer 2–4 academic queries, a sensible `--year-from`, and a short kebab-case `--topic <topic-slug>` (e.g. `--topic c-uas`, `--topic rag-audit`) so every run is isolated in `paper-research/<topic-slug>/` (scripts also auto-slugify `--query`/`--snowball` if `--topic` is omitted — files never dump directly into `paper-research/`). Reuse the same `--topic` with `--append` for follow-ups.
-2. **Zero Fabrication & Closed-World Citations:** Never invent titles, authors, years, venues, DOIs, vol/no/pp, or metrics. Every `\cite{...}` / `[@key]` MUST exist in `paper-research/references.bib`. Never cite `[RETRACTED]` papers as primary evidence (`--verify-draft` fails on missing or retracted keys). Report API `error`/`empty` honestly.
+2. **Zero Fabrication & Closed-World Citations:** Never invent titles, authors, years, venues, DOIs, vol/no/pp, or metrics. Every `\cite{...}` / `[@key]` MUST exist in `paper-research/<topic-slug>/exports/references.bib`. Never cite `[RETRACTED]` papers as primary evidence (`--verify-draft` / `--verify-report` fail on missing or retracted keys). Report API `error`/`empty` honestly.
 3. **Source Scope (`abstract-only` / `pdf-ready` / `full-text`):** Default is `abstract-only`; downloading a PDF sets `pdf-ready`; arXiv HTML5 extraction or confirmed reading sets `full-text`. For `abstract-only` papers, discuss only **topic, scope, and high-level approach** — never extrapolate experimental numbers or ablations.
 4. **Verified Venue Metrics:** Show `CORE A*`–`CORE C` for verified conferences and real OpenAlex `2yr-IF` / `h-index` for journals; keep arXiv preprints and unverified venues clean (`None`). Never invent quartiles.
 5. **Citation Style:** References support IEEE (default), APA, or ACM. Include one synchronized reference line in matrix, reports, drafts, and chat:
    `[STT/cite_key] Authors, "Title," Venue, vol. X, no. Y, pp. Z, Month Year.`
-   Fill **only** real metadata fields; omit missing vol/no/pp/month without guessing, and match `cite_key` in `references.bib`.
+   Fill **only** real metadata fields; omit missing vol/no/pp/month without guessing, and match `cite_key` in `exports/references.bib`.
 6. **Language Policy (`vi` / `en`):** Match the prompt's primary language for chat, matrix notes, reports, and drafts. Keep paper metadata, cite keys, API queries, and bibliography exports canonical.
 7. **Clean, Natural Chat Output:** Never dump tables, raw JSON, `.bib` contents, or long reports. Avoid CLI flags/internal terms unless requested. Reply in 3 crisp blocks:
    1. **Short Summary (2–4 lines):** How many unique papers were found and the key trends/takeaways.
@@ -56,17 +56,20 @@ python "<SKILL_DIR>/scripts/search_papers.py" --snowball "<doi_or_openalex_id>" 
 ```
 Optional: `--source openreview` / `--source epmc` (or comma-separated with core sources), `--exclude-retracted`, `--fetch-pdf`, `--cache-ttl <days>`, `--clear-cache`, and `--doctor`. `--snowball` accepts DOI, OpenAlex ID, arXiv ID, or an approximate title (ambiguity-gated; use `--pick <index>` if ambiguous) with `--depth 1..3`, `--direction both|backward|forward`, `--max-per-hop`, and `--max-nodes`. PDF downloads become `pdf-ready`; inspect them before treating them as read. All code uses Python stdlib only.
 
-### Phase 2 — Dedupe, BibTeX & Completed Matrix (Required Before Replying)
+### Phase 2 — Dedupe, BibTeX & Completed Matrix (Blocking Gate)
 ```bash
-python "<SKILL_DIR>/scripts/build_bib.py" --out-dir paper-research --topic "<topic-slug>" --lang <vi|en>
-python "<SKILL_DIR>/scripts/build_bib.py" --out-dir paper-research --topic "<topic-slug>" --notes-json "paper-research/<topic-slug>/.cache/notes_batch.json" --lang <vi|en> --strict-notes
+python "<SKILL_DIR>/scripts/build_bib.py" --out-dir paper-research --topic "<topic-slug>" --dump-notes-template
+python "<SKILL_DIR>/scripts/build_bib.py" --out-dir paper-research --topic "<topic-slug>" --notes-json "paper-research/<topic-slug>/.cache/notes_batch.json" --lang <vi|en>
 ```
-- **Blocking matrix gate:** Always pass `--lang vi` (Vietnamese) or `--lang en` (English; CLI default `en`). With `--lang vi`, write concise **Vietnamese** `method`/`limitations`/`relevance` (or `summary`) via `--notes-json` and re-run with `--strict-notes` until exit code is `0` (never reply while `_[Chưa dịch sang tiếng Việt]_` remains). Keep `[Inferred: Title + Snippet]` / `[NEEDS FULL-TEXT CHECK]` on `<250`-char snippets.
-- Optional: `--no-matrix`, `--export-matrix`, `--export-ris`, `--export-csv`, `--export-prisma`, `--check-links`, `--style ieee|apa|acm`, `--verify-draft`, and `--prune-bib <draft>`.
+- **Strict `--lang vi` gate:** `--lang vi` **fails (exit code `1`) by default** if any row lacks a Vietnamese summary or still has raw English abstract (no `_[Chưa dịch sang tiếng Việt]_` written unless `--allow-untranslated`). Workflow: run `--dump-notes-template` → review `[OFF-TOPIC?]` markers & fill 100% Vietnamese `method`/`limitations`/`relevance` in `.cache/notes_batch.json` → re-run `build_bib.py --lang vi --notes-json ...` until exit code `0`. Keep `[Inferred: Title + Snippet]` on `<250`-char snippets.
+- Optional: `--allow-untranslated`, `--no-matrix`, `--export-matrix`, `--export-ris`, `--export-csv`, `--export-prisma`, `--check-links`, `--style ieee|apa|acm`, `--verify-report <report>`, `--verify-draft <draft>`, `--prune-bib <draft>`.
 
 ### Phase 3 — Two Modes: Quick Search vs. Novelty / Deep Survey
-- **Quick Search** (user only asks to find/list papers): stop after Phase 2 once `literature_matrix.md` is populated (skip creating `novelty_report.md`).
-- **Novelty Check / Deep Survey** (user asks to evaluate an idea, find gaps, or review prior art): load Section 1 of [paper_outline.md](./references/paper_outline.md), read extracted `paper-research/<topic-slug>/fulltext/<cite_key>.md` (Experiments/Results) for top closest papers, and fill **every core section (1–6)** of `paper-research/<topic-slug>/<topic-slug>_report.md` in place (keep table focused on verified method/overlap/difference; cite metrics only when verified in full text or abstract).
+- **Quick Search** (user only asks to find/list papers): stop after Phase 2 once `<topic-slug>_matrix.md` passes exit code `0` (skip creating `<topic-slug>_report.md`).
+- **Novelty Check / Deep Survey:** load Section 1 of [paper_outline.md](./references/paper_outline.md), read `paper-research/<topic-slug>/fulltext/<cite_key>.md` for top closest papers, and fill sections 1–6 of `paper-research/<topic-slug>/<topic-slug>_report.md`. Lock `Closest Prior Art Comparison` to the **exact 7 columns** (`Cite Key | Year | Source Scope | Topic/Tag | Core Method | Overlap with Proposed Idea | Concrete Difference`) — DO NOT add extra benchmark/metrics columns. Verify before replying:
+```bash
+python "<SKILL_DIR>/scripts/build_bib.py" --out-dir paper-research --topic "<topic-slug>" --verify-report "paper-research/<topic-slug>/<topic-slug>_report.md"
+```
 
 ### Phase 4 — Evidence-Locked Drafting (Only on Explicit Request)
 Only when the user explicitly requests drafting: load Sections 2–3 of [paper_outline.md](./references/paper_outline.md), write into `paper-research/<topic-slug>/drafts/<file>`, respect `abstract-only` limits, and verify until exit code `0`:

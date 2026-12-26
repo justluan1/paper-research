@@ -346,8 +346,8 @@ class TestBuildBibCore(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            # 1. Explicit --lang vi renders Vietnamese headers while auto-populating real abstracts.
-            rc_vi = bb.main(["--out-dir", str(out_dir), "--lang", "vi", "--export-ris"])
+            # 1. Explicit --lang vi --allow-untranslated renders Vietnamese headers with flagged snippets.
+            rc_vi = bb.main(["--out-dir", str(out_dir), "--lang", "vi", "--allow-untranslated", "--export-ris"])
             self.assertEqual(rc_vi, 0)
             matrix_path = out_dir / "literature_matrix.md"
             vi_text = matrix_path.read_text(encoding="utf-8")
@@ -376,8 +376,8 @@ class TestBuildBibCore(unittest.TestCase):
                     vi_lines[idx] = "|".join(parts)
             matrix_path.write_text("\n".join(vi_lines) + "\n", encoding="utf-8")
 
-            # 2. Re-run with explicit --lang auto preserves existing Vietnamese matrix + notes.
-            rc_auto = bb.main(["--out-dir", str(out_dir), "--lang", "auto"])
+            # 2. Re-run with explicit --lang auto --allow-untranslated preserves existing Vietnamese matrix + notes.
+            rc_auto = bb.main(["--out-dir", str(out_dir), "--lang", "auto", "--allow-untranslated"])
             self.assertEqual(rc_auto, 0)
             auto_text = matrix_path.read_text(encoding="utf-8")
             self.assertIn("# Ma trận Tổng quan Tài liệu", auto_text)
@@ -913,7 +913,7 @@ class TestV111BuildBibFeatures(unittest.TestCase):
             self.assertIn("IDENTIFICATION: Records identified from databases", en_text)
 
             # Standalone Vietnamese export
-            rc_vi = bb.main(["--out-dir", str(out_dir), "--lang", "vi", "--export-prisma", "--input"])
+            rc_vi = bb.main(["--out-dir", str(out_dir), "--lang", "vi", "--allow-untranslated", "--export-prisma", "--input"])
             self.assertEqual(rc_vi, 0)
             vi_text = prisma_path.read_text(encoding="utf-8")
             self.assertIn("Tổng hợp Sàng lọc PRISMA 2020", vi_text)
@@ -1130,7 +1130,7 @@ class TestV112NotesAndAbstractStates(unittest.TestCase):
 
             stdout_buf = _io.StringIO()
             with mock.patch.object(sys, "stdout", stdout_buf):
-                rc_vi = bb.main(["--out-dir", str(out_dir), "--lang", "vi"])
+                rc_vi = bb.main(["--out-dir", str(out_dir), "--lang", "vi", "--allow-untranslated"])
             self.assertEqual(rc_vi, 0)
             out_vi = stdout_buf.getvalue()
             self.assertIn("[INFO] Entries with no open abstract from API (1): diaz2024paywalled", out_vi)
@@ -1338,6 +1338,7 @@ class TestV112NotesAndAbstractStates(unittest.TestCase):
                             "Clinical LLM",
                             "--lang",
                             "vi",
+                            "--allow-untranslated",
                             "--export-ris",
                             "--export-csv",
                             "--export-prisma",
@@ -1541,6 +1542,183 @@ class TestV112NotesAndAbstractStates(unittest.TestCase):
         )
         self.assertNotIn("Datasets / Benchmarks", outline_text)
         self.assertNotIn("Key Metrics", outline_text)
+        self.assertNotIn("paper-research/novelty_report.md", outline_text)
+        self.assertNotIn("paper-research/references.bib", outline_text)
+
+    def test_lang_vi_fails_without_notes_json_unless_allow_untranslated(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "paper-research"
+            cache_dir = out_dir / "vi-gate" / ".cache"
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            (cache_dir / "search_results.json").write_text(
+                json.dumps(
+                    {
+                        "papers": [
+                            {
+                                "title": "English Only Abstract",
+                                "authors": ["Grace Hopper"],
+                                "year": 2024,
+                                "doi": "10.1000/vi.gate",
+                                "abstract": "This study investigates zero-hallucination citation auditing in RAG systems.",
+                                "source": "openalex",
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with mock.patch.object(bb, "rank_venue", return_value="None"):
+                rc_blocked = bb.main(["--out-dir", str(out_dir), "--topic", "vi-gate", "--lang", "vi"])
+            self.assertEqual(rc_blocked, 1)
+            # Final matrix file MUST NOT contain raw English snippet prefixed with marker.
+            self.assertFalse((out_dir / "vi-gate" / "vi-gate_matrix.md").exists())
+
+            with mock.patch.object(bb, "rank_venue", return_value="None"):
+                rc_opt_out = bb.main(
+                    ["--out-dir", str(out_dir), "--topic", "vi-gate", "--lang", "vi", "--allow-untranslated"]
+                )
+            self.assertEqual(rc_opt_out, 0)
+            mat_opt_out = (out_dir / "vi-gate" / "vi-gate_matrix.md").read_text(encoding="utf-8")
+            self.assertIn("_[Chưa dịch sang tiếng Việt]_", mat_opt_out)
+
+    def test_dump_notes_template_contains_all_keys_and_no_abstract_marker(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "paper-research"
+            cache_dir = out_dir / "tpl-test" / ".cache"
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            (cache_dir / "search_results.json").write_text(
+                json.dumps(
+                    {
+                        "papers": [
+                            {
+                                "title": "Paper With Abstract",
+                                "authors": ["Ada Lovelace"],
+                                "year": 2025,
+                                "doi": "10.1000/tpl.1",
+                                "abstract": "Verifies citation grounding on open benchmarks.",
+                                "source": "openalex",
+                                "off_topic_suspect": False,
+                            },
+                            {
+                                "title": "Unrelated Paywalled Paper",
+                                "authors": ["Bob Smith"],
+                                "year": 2024,
+                                "doi": "10.1000/tpl.2",
+                                "abstract": "",
+                                "source": "crossref",
+                                "off_topic_suspect": True,
+                            },
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with mock.patch.object(bb, "rank_venue", return_value="None"):
+                rc = bb.main(
+                    [
+                        "--out-dir",
+                        str(out_dir),
+                        "--topic",
+                        "tpl-test",
+                        "--lang",
+                        "en",
+                        "--dump-notes-template",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            tpl_path = cache_dir / "notes_batch.json"
+            self.assertTrue(tpl_path.exists())
+            tpl = json.loads(tpl_path.read_text(encoding="utf-8"))
+            self.assertEqual(len(tpl), 2)
+            self.assertEqual(tpl["lovelace2025paper"]["abstract"], "Verifies citation grounding on open benchmarks.")
+            self.assertFalse(tpl["lovelace2025paper"]["off_topic_suspect"])
+            self.assertEqual(tpl["smith2024unrelated"]["abstract"], "NO_ABSTRACT")
+            self.assertTrue(tpl["smith2024unrelated"]["off_topic_suspect"])
+            self.assertEqual(tpl["smith2024unrelated"]["method"], "")
+
+            # Verify partial analysis_notes.json values are preserved when regenerating template.
+            notes_in = cache_dir / "partial.json"
+            notes_in.write_text(
+                json.dumps({"lovelace2025paper": {"method": "Saved method"}}),
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                bb.main(
+                    [
+                        "--out-dir",
+                        str(out_dir),
+                        "--topic",
+                        "tpl-test",
+                        "--notes-json",
+                        str(notes_in),
+                        "--dump-notes-template",
+                    ]
+                ),
+                0,
+            )
+            tpl2 = json.loads(tpl_path.read_text(encoding="utf-8"))
+            self.assertEqual(tpl2["lovelace2025paper"]["method"], "Saved method")
+
+    def test_verify_report_rejects_forbidden_columns_placeholders_and_bad_keys(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "paper-research"
+            topic_dir = out_dir / "rep-test"
+            exports_dir = topic_dir / "exports"
+            exports_dir.mkdir(parents=True, exist_ok=True)
+            bib_path = exports_dir / "references.bib"
+            bib_path.write_text(
+                "@article{lovelace2025ground,\n"
+                "  title = {Grounded Citations},\n"
+                "  author = {Ada Lovelace},\n"
+                "  year = {2025}\n"
+                "}\n\n"
+                "% [RETRACTED]\n"
+                "@article{bad2024retracted,\n"
+                "  title = {Retracted Study},\n"
+                "  author = {Bad Author},\n"
+                "  year = {2024}\n"
+                "}\n",
+                encoding="utf-8",
+            )
+
+            bad_report = topic_dir / "bad_report.md"
+            bad_report.write_text(
+                "# Report\n\n"
+                "## 2. Closest Prior Art Comparison\n"
+                "| Cite Key | Year | Source Scope | Topic/Tag | Core Method | Datasets / Benchmarks | Key Metrics | Overlap | Difference |\n"
+                "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n"
+                "| `lovelace2025ground` | 2025 | `abstract-only` | rag | Verification | [NEEDS FULL-TEXT CHECK] | [NEEDS FULL-TEXT CHECK] | Direct | _Chưa phân tích_ |\n"
+                "| `ghost2026missing` | 2026 | `abstract-only` | rag | Unknown | - | - | None | - |\n"
+                "\nSee also \\cite{bad2024retracted}.\n",
+                encoding="utf-8",
+            )
+            res_bad = bb.verify_report(bad_report, bib_path)
+            self.assertFalse(res_bad["ok"])
+            self.assertIn("Datasets / Benchmarks", res_bad["forbidden_headers"])
+            self.assertIn("Key Metrics", res_bad["forbidden_headers"])
+            self.assertEqual(res_bad["fulltext_spam_cells"], 2)
+            self.assertIn("ghost2026missing", res_bad["missing_keys"])
+            self.assertIn("bad2024retracted", res_bad["retracted_cited"])
+            self.assertEqual(
+                bb.main(["--out-dir", str(out_dir), "--topic", "rep-test", "--verify-report", str(bad_report)]),
+                1,
+            )
+
+            good_report = topic_dir / "rep-test_report.md"
+            good_report.write_text(
+                "# Report\n\n"
+                "## 2. Closest Prior Art Comparison\n"
+                "| Cite Key | Year | Source Scope | Topic/Tag | Core Method | Overlap with Proposed Idea | Concrete Difference |\n"
+                "| :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n"
+                "| `lovelace2025ground` | 2025 | `abstract-only` | rag | Citation grounding | High overlap | No graph stage |\n",
+                encoding="utf-8",
+            )
+            res_good = bb.verify_report(good_report, bib_path)
+            self.assertTrue(res_good["ok"], res_good["errors"])
+            self.assertEqual(
+                bb.main(["--out-dir", str(out_dir), "--topic", "rep-test", "--verify-report", str(good_report)]),
+                0,
+            )
 
     def test_merge_entries_combines_discovery_method_and_min_hop(self) -> None:
         p1 = bb.BibEntry(

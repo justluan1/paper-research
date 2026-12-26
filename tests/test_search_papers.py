@@ -1514,6 +1514,106 @@ class TestV111SearchFeatures(unittest.TestCase):
             self.assertEqual(stats["snowball_totals"]["unique_from_snowball"], 1)
             self.assertEqual(stats["snowball_totals"]["by_hop"]["hop_1"]["kept"], 2)
 
+    def test_openalex_and_crossref_retry_http_429_with_backoff(self) -> None:
+        oa_ok = json.dumps(
+            {
+                "results": [
+                    {
+                        "id": "https://openalex.org/W4291",
+                        "doi": "https://doi.org/10.1000/oa429",
+                        "display_name": "RAG Verification Study",
+                        "publication_year": 2024,
+                        "cited_by_count": 12,
+                        "authorships": [{"author": {"display_name": "Ada Lovelace"}}],
+                    }
+                ]
+            }
+        ).encode("utf-8")
+        cr_ok = json.dumps(
+            {
+                "message": {
+                    "items": [
+                        {
+                            "DOI": "10.1000/cr429",
+                            "title": ["Citation Verification Methods"],
+                            "author": [{"given": "Grace", "family": "Hopper"}],
+                            "issued": {"date-parts": [[2024]]},
+                        }
+                    ]
+                }
+            }
+        ).encode("utf-8")
+
+        for label, search_fn, ok_bytes in (
+            ("openalex", sp.search_openalex, oa_ok),
+            ("crossref", sp.search_crossref, cr_ok),
+        ):
+            attempts = {"n": 0}
+            sleeps: list[float] = []
+
+            class _FakeResp:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    return None
+
+                def read(self):
+                    return ok_bytes
+
+            def fake_urlopen(req, timeout=15):
+                _ = (req, timeout)
+                attempts["n"] += 1
+                if attempts["n"] <= 2:
+                    raise sp.urllib.error.HTTPError(
+                        "https://example.org", 429, "Too Many Requests", {}, None
+                    )
+                return _FakeResp()
+
+            with mock.patch.object(sp.urllib.request, "urlopen", side_effect=fake_urlopen), mock.patch.object(
+                sp.time, "sleep", side_effect=lambda d: sleeps.append(d)
+            ):
+                # Pass explicit deterministic backoff via default fetch_url.
+                records = search_fn(query="verification", limit=3, fetcher=lambda url, headers=None, timeout=15: sp.fetch_url(
+                    url, headers=headers, timeout=timeout, sleep_fn=lambda d: sleeps.append(d)
+                ))
+            self.assertEqual(len(records), 1, label)
+            self.assertEqual(attempts["n"], 3, label)
+            self.assertEqual(sleeps, [2.0, 4.0], label)
+
+    def test_off_topic_suspect_flagging_and_stdout_marker(self) -> None:
+        papers = [
+            {
+                "title": "Counter-UAS Drone Detection",
+                "abstract": "Radar fusion for drone swarms.",
+                "discovery_method": "protocol",
+                "year": 2024,
+                "source": "openalex",
+            },
+            {
+                "title": "Agricultural Soil Moisture Trends",
+                "abstract": "Irrigation schedules for maize crops.",
+                "discovery_method": "protocol",
+                "year": 2024,
+                "source": "crossref",
+            },
+            {
+                "title": "Foundational Signal Processing",
+                "abstract": "Classic spectral analysis textbook.",
+                "discovery_method": "snowball",
+                "year": 2020,
+                "source": "openalex-backward",
+            },
+        ]
+        flagged = sp.flag_off_topic_records("counter drone detection", papers)
+        self.assertEqual(flagged, 1)
+        self.assertFalse(papers[0]["off_topic_suspect"])
+        self.assertTrue(papers[1]["off_topic_suspect"])
+        # Pure snowball papers are never flagged off-topic by keyword overlap alone.
+        self.assertFalse(papers[2]["off_topic_suspect"])
+        summary = sp.format_paper_summary_line("soil2024agri", papers[1])
+        self.assertIn("[OFF-TOPIC?]", summary)
+
 
 if __name__ == "__main__":
     unittest.main()
