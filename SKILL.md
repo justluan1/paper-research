@@ -44,7 +44,9 @@ paper-research/<topic-slug>/       # 3-layer isolated layout per topic (prevents
 7. **Clean, Natural Chat Output:** Never dump tables, raw JSON, `.bib` contents, or long reports. Avoid CLI flags/internal terms unless requested. Reply in 3 crisp blocks:
    1. **Short Summary (2–4 lines):** How many unique papers were found and the key trends/takeaways.
    2. **Top 3–5 Closest Papers:** Plain-language explanation of why each is relevant + 1 copy-ready IEEE reference line.
-   3. **Clean Closing Note:** `"Danh sách đầy đủ và file trích dẫn đã được lưu gọn trong thư mục paper-research/<topic-slug>/."` (or English equivalent when prompted in English).
+   3. **Clean Closing Note (1 bullet per created file with short description; omit `.cache/` and `*_log.md`):**
+      - VI: `Danh sách đầy đủ và file trích dẫn đã được lưu trong paper-research/<topic-slug>/:` then bullets for `<topic-slug>_matrix.md` (bảng tổng hợp kèm tóm tắt, phương pháp, hạn chế, độ liên quan), `<topic-slug>_report.md` (báo cáo tổng quan, bảng 7 cột và khoảng trống nghiên cứu), `exports/references.bib` (trích dẫn BibTeX cho Zotero/LaTeX).
+      - EN: `The full list and citation files have been saved in paper-research/<topic-slug>/:` then matching English bullets (list only files actually created in this run).
 
 ## 4-Phase Workflow (run from active workspace root; quote paths with spaces)
 
@@ -64,9 +66,9 @@ python "<SKILL_DIR>/scripts/build_bib.py" --out-dir paper-research --topic "<top
 - **Strict `--lang vi` gate:** `--lang vi` **fails (exit code `1`) by default** if any row lacks a Vietnamese summary or still has raw English abstract (no `_[Chưa dịch sang tiếng Việt]_` written unless `--allow-untranslated`). Workflow: run `--dump-notes-template` → review `[OFF-TOPIC?]` markers & fill 100% Vietnamese `method`/`limitations`/`relevance` in `.cache/notes_batch.json` → re-run `build_bib.py --lang vi --notes-json ...` until exit code `0`. Keep `[Inferred: Title + Snippet]` on `<250`-char snippets.
 - Optional: `--allow-untranslated`, `--no-matrix`, `--export-matrix`, `--export-ris`, `--export-csv`, `--export-prisma`, `--check-links`, `--style ieee|apa|acm`, `--verify-report <report>`, `--verify-draft <draft>`, `--prune-bib <draft>`.
 
-### Phase 3 — Two Modes: Quick Search vs. Novelty / Deep Survey
-- **Quick Search** (user only asks to find/list papers): stop after Phase 2 once `<topic-slug>_matrix.md` passes exit code `0` (skip creating `<topic-slug>_report.md`).
-- **Novelty Check / Deep Survey:** load Section 1 of [paper_outline.md](./references/paper_outline.md), read `paper-research/<topic-slug>/fulltext/<cite_key>.md` for top closest papers, and fill sections 1–6 of `paper-research/<topic-slug>/<topic-slug>_report.md`. Lock `Closest Prior Art Comparison` to the **exact 7 columns** (`Cite Key | Year | Source Scope | Topic/Tag | Core Method | Overlap with Proposed Idea | Concrete Difference`) — DO NOT add extra benchmark/metrics columns. Verify before replying:
+### Phase 3 — Full Synthesis Report (Default on Every Search)
+- **Always run Phase 1 → Phase 2 → Phase 3** for paper search/recommendation requests (skip `<topic-slug>_report.md` **only** if the user explicitly asks for *"chỉ cần danh sách nhanh / quick list only / no report"*). For follow-ups on the same topic, always reuse `--topic <existing-slug>` with `--append`.
+- Load Section 1 of [paper_outline.md](./references/paper_outline.md), read `paper-research/<topic-slug>/fulltext/<cite_key>.md` for top closest papers, and fill sections 1–6 of `paper-research/<topic-slug>/<topic-slug>_report.md`. Lock `Closest Prior Art Comparison` to **exact 7 columns** (`Cite Key | Year | Source Scope | Topic/Tag | Core Method | Overlap with Proposed Idea | Concrete Difference`) — DO NOT add extra benchmark/metrics columns. Verify before replying:
 ```bash
 python "<SKILL_DIR>/scripts/build_bib.py" --out-dir paper-research --topic "<topic-slug>" --verify-report "paper-research/<topic-slug>/<topic-slug>_report.md"
 ```

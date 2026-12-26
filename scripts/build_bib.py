@@ -1412,6 +1412,33 @@ def _format_preserved_legacy_note(prev_method: str, prev_limit: str, prev_rel: s
     return "<br>".join(parts)
 
 
+def _entry_is_off_topic(entry: BibEntry, off_topic_map: dict[str, bool]) -> bool:
+    """Resolve whether a BibEntry is flagged off_topic_suspect using cache metadata."""
+    if not off_topic_map:
+        return False
+    for k_prefix, raw_val in (
+        ("key", entry.cite_key),
+        ("doi", entry.doi),
+        ("arxiv", entry.arxiv_id),
+        ("title", normalize_title(entry.title) if entry.title else ""),
+    ):
+        if raw_val and f"{k_prefix}:{raw_val}" in off_topic_map:
+            return bool(off_topic_map[f"{k_prefix}:{raw_val}"])
+    return False
+
+
+def _matrix_priority_tier(entry: BibEntry, scope_val: str, off_topic_map: dict[str, bool]) -> int:
+    """Sort tier for matrix rows: 0=on-topic full/fulltext, 1=short, 2=no abstract, 3=off-topic."""
+    if _entry_is_off_topic(entry, off_topic_map):
+        return 3
+    status = entry.abstract_status or classify_abstract_status(entry.abstract)
+    if scope_val == "full-text" or (entry.abstract and status == "full"):
+        return 0
+    if status == "short":
+        return 1
+    return 2
+
+
 def render_literature_matrix(
     entries: list[BibEntry],
     existing_notes: dict[str, tuple[str, str, str, str, str]] | None = None,
@@ -1424,11 +1451,13 @@ def render_literature_matrix(
     sources: str = "",
     allow_untranslated: bool = False,
     missing_vi_out: list[str] | None = None,
+    off_topic_map: dict[str, bool] | None = None,
 ) -> str:
-    """Render the compact 8-column Markdown literature matrix with auto-populated summaries & real venue metrics."""
+    """Render the compact 8-column Markdown matrix sorted with on-topic full-abstract rows first."""
     _ = style  # Reference styles remain printed cleanly to stdout and used in reports/drafts.
     preserved = existing_notes or {}
     cached_notes = analysis_notes or {}
+    ot_map = off_topic_map or {}
     is_vi = lang == "vi"
     labels = LANG_LABELS["vi"] if is_vi else LANG_LABELS["en"]
     heading = labels["matrix_heading"]
@@ -1436,6 +1465,21 @@ def render_literature_matrix(
     header = labels["matrix_header"]
     placeholder = labels["placeholder"]
     no_abstract_placeholder = labels["no_abstract"]
+
+    def _resolve_scope_for_sort(e: BibEntry) -> str:
+        prev = preserved.get(e.cite_key)
+        note_rec = cached_notes.get(e.cite_key) or {}
+        scopes = (prev[0] if prev else "", e.source_scope, note_rec.get("source_scope", ""))
+        return (
+            "full-text" if "full-text" in scopes
+            else "pdf-ready" if "pdf-ready" in scopes
+            else _normalize_source_scope(e.source_scope)
+        )
+
+    ordered_entries = sorted(
+        entries,
+        key=lambda e: _matrix_priority_tier(e, _resolve_scope_for_sort(e), ot_map),
+    )
 
     lines = [heading, ""]
     if topic_name or created_at or updated_at:
@@ -1449,7 +1493,7 @@ def render_literature_matrix(
         )
         lines.extend([meta_block, ""])
     lines.extend([note_line, "", header, MATRIX_SEPARATOR])
-    for entry in entries:
+    for entry in ordered_entries:
         prev = preserved.get(entry.cite_key)
         note_rec = cached_notes.get(entry.cite_key) or {}
         if prev is not None:
@@ -3272,6 +3316,7 @@ def main(argv: list[str] | None = None) -> int:
                 sources=_collect_entry_sources(existing_entries),
                 allow_untranslated=args.allow_untranslated,
                 missing_vi_out=missing_vi_keys,
+                off_topic_map=_load_cache_off_topic_map(out_dir / CACHE_SUBDIR / "search_results.json"),
             )
             if strict_vi_default and missing_vi_keys:
                 print(
@@ -3422,6 +3467,7 @@ def main(argv: list[str] | None = None) -> int:
             sources=sources_summary,
             allow_untranslated=args.allow_untranslated,
             missing_vi_out=missing_vi_keys,
+            off_topic_map=_load_cache_off_topic_map(out_dir / CACHE_SUBDIR / "search_results.json"),
         )
         if strict_vi_default and missing_vi_keys:
             matrix_blocked = True

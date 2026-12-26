@@ -1720,6 +1720,31 @@ class TestV112NotesAndAbstractStates(unittest.TestCase):
                 0,
             )
 
+    def test_matrix_sorts_on_topic_full_abstracts_first_and_off_topic_last(self) -> None:
+        long_abs = (
+            "This paper studies radar and electro-optical sensor fusion for counter-UAS drone "
+            "detection and tracking in cluttered urban airspace, reporting strong detection recall "
+            "and low false-alarm rates across multi-weather field trials and simulated swarms."
+        )
+        short_abs = "Brief note on drone tracking."
+        entries = [
+            bb.BibEntry(cite_key="offtopic2024soil", title="Soil Moisture Sensors", year=2024, doi="10.1000/soil", abstract=long_abs, abstract_status="full"),
+            bb.BibEntry(cite_key="noabs2024drone", title="Paywalled Drone Study", year=2024, doi="10.1000/noabs", abstract="", abstract_status="missing"),
+            bb.BibEntry(cite_key="short2024drone", title="Short Drone Note", year=2024, doi="10.1000/short", abstract=short_abs, abstract_status="short"),
+            bb.BibEntry(cite_key="full2025drone", title="Full Counter-UAS Fusion", year=2025, doi="10.1000/full", abstract=long_abs, abstract_status="full"),
+        ]
+        ot_map = {"doi:10.1000/soil": True, "doi:10.1000/full": False}
+        matrix = bb.render_literature_matrix(entries, lang="en", off_topic_map=ot_map)
+        keys_in_order = [
+            ln.split("|")[1].strip("` ")
+            for ln in matrix.splitlines()
+            if ln.startswith("| `")
+        ]
+        self.assertEqual(
+            keys_in_order,
+            ["full2025drone", "short2024drone", "noabs2024drone", "offtopic2024soil"],
+        )
+
     def test_merge_entries_combines_discovery_method_and_min_hop(self) -> None:
         p1 = bb.BibEntry(
             title="Shared Paper Title",
