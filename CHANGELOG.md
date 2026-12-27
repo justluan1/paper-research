@@ -2,6 +2,25 @@
 
 All notable changes to this project are documented here.
 
+## [1.2.1] - 2026-12-27
+
+### Added
+- `--dump-notes-template` flag in `scripts/build_bib.py` to generate `.cache/notes_batch.json` pre-populated with every `cite_key`, title, year, `source_scope`, `abstract_status`, full abstract (or `NO_ABSTRACT`), and `off_topic_suspect` flag (preserving any existing `.cache/analysis_notes.json` values).
+- `--verify-report <REPORT>` blocking gate in `scripts/build_bib.py` locking the `Closest Prior Art Comparison` table to **exact 7 columns** (rejecting forbidden benchmark/metrics columns, `[NEEDS FULL-TEXT CHECK]` spam, unfinished placeholders, and missing/retracted `cite_key`s).
+- `--allow-untranslated` opt-out flag for `--lang vi` preview runs.
+- Lightweight off-topic detection (`flag_off_topic_records()`) in `scripts/search_papers.py` tagging zero-overlap query results with `[OFF-TOPIC?]` in stdout and `off_topic_suspect: true` in `.cache/search_results.json`.
+- Priority sorting in `<topic-slug>_matrix.md` (on-topic full abstract / `full-text` first → short abstract → `NO_ABSTRACT` → `off_topic_suspect` last).
+- Expanded offline unit test suite (**96/96 passing**).
+
+### Changed
+- `--lang vi` in `scripts/build_bib.py` is now **strict by default**: exits with code `1` and refuses to write `_[Chưa dịch sang tiếng Việt]_` raw English snippets unless `--allow-untranslated` is explicitly passed.
+- Default workflow in `SKILL.md` (**80 lines**) now runs the full 3-phase pipeline (`search` → `matrix` → 7-column `report` + `--verify-report`) unless the user explicitly asks for a quick list only, and standardizes the EN/VI bullet closing note format.
+- Unified all 3-layer path references across `SKILL.md`, `references/paper_outline.md`, `README.md`, `README.vi.md`, and `scripts/build_bib.py` help text.
+
+### Fixed
+- Increased default `fetch_url()` retry/backoff to `max_retries=3, backoff_base=2.0` with jitter on live `HTTP 429` responses (numeric `Retry-After` clamped to 15s).
+- Consolidated macOS CI onto a single `macos-latest` runner with `timeout-minutes: 10`, eliminating GitHub runner queue timeouts (**7/7 jobs green**).
+
 ## [1.2.0] - 2026-12-24
 
 ### Added
