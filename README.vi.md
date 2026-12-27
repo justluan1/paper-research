@@ -16,7 +16,7 @@
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 [![Dependencies: stdlib only](https://img.shields.io/badge/dependencies-stdlib%20only-brightgreen.svg)](#vì-sao-chọn-paper-research)
 [![Agent Skills Standard](https://img.shields.io/badge/Agent%20Skills-SKILL.md-8A2BE2.svg)](#cài-đặt-đa-ide)
-[![Tests: 88 Offline Passing](https://img.shields.io/badge/tests-88%20offline%20passing-success.svg)](#kiểm-thử--xác-minh)
+[![Tests: 96 Offline Passing](https://img.shields.io/badge/tests-96%20offline%20passing-success.svg)](#kiểm-thử--xác-minh)
 [![Featured in agentic-awesome-skills](https://img.shields.io/badge/featured%20in-agentic--awesome--skills-orange.svg)](https://github.com/sickn33/agentic-awesome-skills/tree/main/skills/paper-research)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](./LICENSE)
 
@@ -67,18 +67,15 @@ Toàn bộ kết quả được gom gọn vào duy nhất 1 thư mục `paper-re
 ```text
 <your-project>/
 └── paper-research/
-    └── <topic-slug>/              # Thư mục con riêng từng chủ đề (--topic <slug>; tránh trộn & ghi đè)
-        ├── literature_matrix.md   # Bảng gọn 8 cột (tự trích tóm tắt thật + chỉ số OpenAlex/CORE)
-        ├── references.bib         # BibTeX sạch, khử trùng lặp, escape LaTeX (chuẩn gốc tiếng Anh)
-        ├── papers.ris             # Xuất Zotero / Mendeley định dạng RIS (tùy chọn)
-        ├── papers.csv             # Xuất CSV UTF-8 BOM cho Excel/Rayyan/ASReview (--export-csv)
-        ├── prisma_summary.md      # Bảng tổng hợp & sơ đồ luồng PRISMA 2020 2 nhánh (--export-prisma)
-        ├── novelty_report.md      # 1 file đánh giá độ mới & research gap riêng theo từng chủ đề
-        ├── research_log.md        # Nhật ký truy vấn giúp tái lập quá trình tìm kiếm
+    └── <topic-slug>/              # Bắt buộc tách thư mục 3 lớp (tự tạo slug nếu bỏ trống --topic)
+        ├── <topic-slug>_report.md # Báo cáo tổng hợp (bảng 7 cột cố định, kiểm bởi --verify-report)
+        ├── <topic-slug>_matrix.md # Bảng gọn 8 cột (tự xếp bài sát chủ đề lên đầu, metadata, chỉ số thật)
+        ├── <topic-slug>_log.md    # Nhật ký truy vấn tự ghi nối (kèm metadata ngày giờ)
+        ├── exports/               # references.bib, papers.ris, papers.csv, prisma_summary.md
         ├── fulltext/              # Toàn văn Markdown trích từ arXiv HTML5 (thuần Python stdlib)
         ├── pdfs/                  # PDF Open Access tải về (<cite_key>.pdf)
         ├── drafts/                # Chỉ tạo khi bạn chủ động yêu cầu viết nháp/mục bài báo
-        └── .cache/                # JSON lưu full abstract, screening_stats.json, analysis_notes.json & cache cùng ngày
+        └── .cache/                # search_results.json, screening_stats.json, notes_batch.json & cache
 ```
 
 ---
@@ -99,7 +96,7 @@ Phần lớn công cụ nghiên cứu học thuật mã nguồn mở thường g
 | **Kiểm chứng trích dẫn cơ học + chặn bài `[RETRACTED]` & cảnh báo scope** | **Có** | RAG nội bộ | Không | Một phần | Không |
 | **Thống kê sàng lọc & xuất sơ đồ PRISMA 2020** | **Có** | Không | Không | Một phần | Không |
 | **Tự bám ngôn ngữ `vi` / `en` (giữ chuẩn `.bib`/`.ris`)** | **Có** | Chỉ qua prompt | Không | Không | Chỉ qua prompt |
-| **Unit test chạy 100% offline** | **Có (88 tests)** | Một phần | Một phần | Tùy skill | Không có |
+| **Unit test chạy 100% offline** | **Có (96 tests)** | Một phần | Một phần | Tùy skill | Không có |
 
 ---
 
@@ -109,13 +106,13 @@ Phần lớn công cụ nghiên cứu học thuật mã nguồn mở thường g
 
 | Chỉ số đo | Kết quả thực đo | Ý nghĩa thực tế |
 | :--- | :---: | :--- |
-| **Dung lượng context của `SKILL.md`** | **78 dòng** | Progressive disclosure giữ chi phí nạp skill rất thấp; chỉ đọc `references/` khi cần. |
+| **Dung lượng context của `SKILL.md`** | **80 dòng** | Progressive disclosure giữ chi phí nạp skill rất thấp; chỉ đọc `references/` khi cần. |
 | **Giảm token stdout so với JSON đầy đủ** | **622 tok vs. 7,383 tok (-91.6%)** | Stdout chỉ in gọn 1 dòng/bài, còn toàn bộ abstract giữ nguyên trong `.cache/` cho script. |
 | **Truy vấn live 3 nguồn (lần đầu / cold)** | **4.69 giây** | Retry/backoff thông minh, cô lập lỗi từng nguồn, không cần API key trả phí. |
 | **Truy vấn lặp lại cùng ngày (warm cache)** | **0.198 giây (nhanh hơn 23.7×)** | Tránh rate-limit và tăng tốc rõ rệt khi lặp lại các vòng lọc tài liệu. |
 | **Dedupe + BibTeX + Matrix 8 cột + IEEE + RIS** | **0.186 giây** | Gộp cộng dồn, giữ ghi chú tay, `cite_key` và chỉ số OpenAlex/CORE thật. |
 | **Trích toàn văn arXiv HTML5 (`--fetch-fulltext`)** | **26–49 KB Markdown sạch/bài** | Trích trực tiếp tiêu đề mục & công thức LaTeX `<math alttext>` bằng `html.parser` thuần stdlib. |
-| **Bộ unit test offline (`unittest`)** | **88/88 pass** | Fixture XML/JSON ổn định, chạy CI đồng nhất trên Linux, Windows và macOS. |
+| **Bộ unit test offline (`unittest`)** | **96/96 pass** | Fixture XML/JSON ổn định, chạy CI đồng nhất trên Linux, Windows và macOS. |
 
 ---
 
@@ -250,41 +247,43 @@ Mọi tính năng đều chạy ngay mà không cần key. Nếu chạy khảo s
 
 ```mermaid
 flowchart LR
-    U["Prompt tự nhiên (/paper-research)"] --> A["Agent Reasoning (SKILL.md · 78 dòng)"]
+    U["Prompt tự nhiên (/paper-research)"] --> A["Agent Reasoning (SKILL.md · 80 dòng)"]
     A -->|"1. Tự suy luận truy vấn & bộ lọc"| S["scripts/search_papers.py"]
     S -->|"Atom XML"| ARX["arXiv API"]
     S -->|"REST JSON + snowball + rút bài"| OAX["OpenAlex API"]
     S -->|"REST JSON + rút bài"| CRF["Crossref API"]
     S -->|"Tùy chọn: --source openreview"| ORV["OpenReview API v2"]
     S -->|"Tùy chọn: --source epmc (core)"| EPMC["Europe PMC API"]
-    ARX & OAX & CRF & ORV & EPMC -->|"Cache + abstract + screening_stats"| RAW["paper-research/.cache/"]
-    S -->|"--fetch-fulltext (arXiv HTML5)"| FT["paper-research/fulltext/<key>.md"]
-    S -->|"--fetch-pdf (OA fallback)"| PDF["paper-research/pdfs/<key>.pdf"]
-    S -->|"Tự động ghi nối"| LOG["paper-research/research_log.md"]
+    ARX & OAX & CRF & ORV & EPMC -->|"Cache + abstract + [OFF-TOPIC?] + screening_stats"| RAW["<topic-slug>/.cache/"]
+    S -->|"--fetch-fulltext (arXiv HTML5)"| FT["<topic-slug>/fulltext/<key>.md"]
+    S -->|"--fetch-pdf (OA fallback)"| PDF["<topic-slug>/pdfs/<key>.pdf"]
+    S -->|"Tự động ghi nối"| LOG["<topic-slug>/<slug>_log.md"]
     RAW --> B["scripts/build_bib.py"]
-    B -->|"Dedupe + Preprint->Published + % [RETRACTED]"| BIB["paper-research/references.bib"]
-    B -->|"--export-ris"| RIS["paper-research/papers.ris"]
-    B -->|"--export-csv (UTF-8 BOM)"| CSV["paper-research/papers.csv"]
-    B -->|"--export-prisma (2 nhánh)"| PRI["paper-research/prisma_summary.md"]
-    B -->|"8 cột + Chỉ số OpenAlex/CORE + Tóm tắt tự động + [RETRACTED]"| MAT["paper-research/literature_matrix.md"]
+    B -->|"Dedupe + Preprint->Published + % [RETRACTED]"| BIB["<topic-slug>/exports/references.bib"]
+    B -->|"--export-ris"| RIS["<topic-slug>/exports/papers.ris"]
+    B -->|"--export-csv (UTF-8 BOM)"| CSV["<topic-slug>/exports/papers.csv"]
+    B -->|"--export-prisma (2 nhánh)"| PRI["<topic-slug>/exports/prisma_summary.md"]
+    B -->|"8 cột ưu tiên + --notes-json + strict VI gate"| MAT["<topic-slug>/<slug>_matrix.md"]
     BIB & MAT --> A
-    A -->|"2. Novelty Report tại chỗ"| NOV["paper-research/novelty_report.md"]
-    A -->|"3. Soạn thảo & Phản biện (reviewer_rubric.md)"| DRF["paper-research/drafts/*.tex / *.md"]
-    DRF -->|"4. --verify-draft, --prune-bib & --check-links"| B
+    A -->|"2. Báo cáo tổng hợp 7 cột (mặc định)"| NOV["<topic-slug>/<slug>_report.md"]
+    A -->|"3. Soạn thảo & Phản biện (reviewer_rubric.md)"| DRF["<topic-slug>/drafts/*.tex / *.md"]
+    NOV & DRF -->|"4. --verify-report, --verify-draft, --prune-bib & --check-links"| B
 ```
 
 ### Cơ chế chống Hallucination 2 tầng
 
 1. **Tầng quy tắc & kiểm soát phạm vi nguồn (`SKILL.md` + `references/paper_outline.md` + `references/reviewer_rubric.md`):**
-   - Quy tắc trích dẫn đóng: mọi `\cite{...}` hoặc `[@key]` bắt buộc tồn tại trong `paper-research/references.bib`.
-   - Phát hiện bài bị rút (`[RETRACTED]`): kiểm tra tự động qua OpenAlex (`is_retracted`), Crossref (`updated-by`, `relation.is-retracted-by`, `update-to` — không nhận nhầm erratum/correction) và Europe PMC (`pubTypeList`), lưu bền vững `% [RETRACTED]` trực tiếp trong `references.bib`.
+   - Quy tắc trích dẫn đóng: mọi `\cite{...}` hoặc `[@key]` bắt buộc tồn tại trong `paper-research/<topic-slug>/exports/references.bib`.
+   - Phát hiện bài bị rút (`[RETRACTED]`): kiểm tra tự động qua OpenAlex (`is_retracted`), Crossref (`updated-by`, `relation.is-retracted-by`, `update-to` — không nhận nhầm erratum/correction) và Europe PMC (`pubTypeList`), lưu bền vững `% [RETRACTED]` trực tiếp trong `exports/references.bib`.
    - `Source Scope`: mặc định `abstract-only`, thành `pdf-ready` sau khi tải PDF và `full-text` sau khi trích arXiv HTML5 hoặc xác nhận đã đọc.
    - Chỉ số nguồn dùng bảng CORE 2023 (`CORE A*`–`CORE C`) cho hội nghị và chỉ số thật từ OpenAlex (`2yr-IF`, `h-index`) cho tạp chí; arXiv preprint và nguồn chưa xác minh giữ sạch (`None`), không tự đoán Q1–Q4.
    - Hỗ trợ kiểu trích dẫn IEEE (mặc định), APA và ACM; thiếu metadata sẽ được bỏ qua, không đoán.
    - Bộ tiêu chí phản biện & rebuttal (`references/reviewer_rubric.md`, chỉ nạp khi cần) giúp mô phỏng Reviewer 2 hoặc viết phản hồi mà không bịa điểm hay số liệu.
 2. **Tầng kiểm chứng cơ học (`scripts/build_bib.py`):**
-   - `--verify-draft` kiểm tra citation LaTeX/Pandoc, cảnh báo nguồn chưa đọc và **báo lỗi chặn (exit code `1`)** nếu thiếu key hoặc trích nhầm bài `[RETRACTED]` (đối chiếu cả `references.bib` lẫn `.cache/search_results.json`); `--prune-bib <draft>` xuất file `references_submission.bib` chỉ chứa các bài được trích.
-   - `--export-prisma` xuất bảng tổng hợp và sơ đồ luồng ASCII chuẩn PRISMA 2020 vào `paper-research/prisma_summary.md`.
+   - `--dump-notes-template` sinh sẵn `.cache/notes_batch.json` kèm đủ `cite_key`, abstract (hoặc `NO_ABSTRACT`) và cờ `off_topic_suspect`; `--lang vi` bật **strict mặc định** (trả exit code `1` nếu còn dòng chưa tóm tắt tiếng Việt, trừ khi truyền `--allow-untranslated`).
+   - `--verify-report <report>` khóa bảng `Closest Prior Art Comparison` đúng **7 cột** (chặn cột cấm, `[NEEDS FULL-TEXT CHECK]`, placeholder và key thiếu/retracted).
+   - `--verify-draft` kiểm tra citation LaTeX/Pandoc, cảnh báo nguồn chưa đọc và **báo lỗi chặn (exit code `1`)** nếu thiếu key hoặc trích nhầm bài `[RETRACTED]`; `--prune-bib <draft>` xuất file `exports/references_submission.bib` chỉ chứa các bài được trích.
+   - `--export-prisma` xuất bảng tổng hợp và sơ đồ luồng ASCII chuẩn PRISMA 2020 2 nhánh vào `exports/prisma_summary.md`.
    - `--check-links` kiểm tra trạng thái sống/chết của DOI/URL bằng HTTP `HEAD` (tự fallback `GET` 1-byte khi gặp `HTTP 405`).
 
 ---
@@ -343,15 +342,17 @@ python "scripts/search_papers.py" `
 python "scripts/search_papers.py" --doctor
 python "scripts/search_papers.py" --clear-cache
 
-# 6. Khử trùng lặp, đổ phân tích vào matrix (--notes-json), chọn kiểu trích dẫn, xuất RIS, CSV & PRISMA 2020
+# 6. Tạo template ghi chú, rồi khử trùng lặp, xuất matrix ưu tiên, RIS, CSV & PRISMA 2020
+python "scripts/build_bib.py" --topic "rag-audit" --dump-notes-template
 python "scripts/build_bib.py" --topic "rag-audit" --lang vi --style apa --notes-json "paper-research/rag-audit/.cache/notes_batch.json" --export-ris --export-csv --export-prisma
 
-# 7. Kiểm tra link DOI/URL trong paper-research/references.bib
-python "scripts/build_bib.py" --check-links
+# 7. Kiểm tra link DOI/URL trong paper-research/rag-audit/exports/references.bib
+python "scripts/build_bib.py" --topic "rag-audit" --check-links
 
-# 8. Kiểm chứng bản thảo (chặn key thiếu hoặc bài [RETRACTED]) hoặc rút gọn .bib khi nộp bài
-python "scripts/build_bib.py" --verify-draft "paper-research/drafts/related_work.tex"
-python "scripts/build_bib.py" --prune-bib "paper-research/drafts/related_work.tex"
+# 8. Kiểm tra báo cáo 7 cột, kiểm chứng bản thảo hoặc rút gọn .bib khi nộp bài
+python "scripts/build_bib.py" --topic "rag-audit" --verify-report "paper-research/rag-audit/rag-audit_report.md"
+python "scripts/build_bib.py" --topic "rag-audit" --verify-draft "paper-research/rag-audit/drafts/related_work.tex"
+python "scripts/build_bib.py" --topic "rag-audit" --prune-bib "paper-research/rag-audit/drafts/related_work.tex"
 ```
 
 </details>
@@ -360,7 +361,7 @@ python "scripts/build_bib.py" --prune-bib "paper-research/drafts/related_work.te
 
 ## Kiểm thử & Xác minh
 
-Toàn bộ **88 unit test** chạy **100% offline** bằng fixture XML/JSON và được kiểm tra tự động qua GitHub Actions trên **Ubuntu 22.04, Windows và macOS** với Python **3.10, 3.12 và 3.13** ([.github/workflows/test.yml](./.github/workflows/test.yml)):
+Toàn bộ **96 unit test** chạy **100% offline** bằng fixture XML/JSON và được kiểm tra tự động qua GitHub Actions trên **Ubuntu 22.04, Windows và macOS** với Python **3.10, 3.12 và 3.13** ([.github/workflows/test.yml](./.github/workflows/test.yml)):
 
 ```bash
 python -m unittest discover -s tests -v
@@ -370,7 +371,7 @@ python -m unittest discover -s tests -v
 
 ```text
 paper-research/
-├── SKILL.md                          # Định nghĩa skill gọn 78 dòng (Antigravity / Claude / Codex / Cursor)
+├── SKILL.md                          # Định nghĩa skill gọn 80 dòng (Antigravity / Claude / Codex / Cursor)
 ├── README.md                         # Tài liệu tiếng Anh (mặc định)
 ├── README.vi.md                      # Tài liệu tiếng Việt
 ├── CHANGELOG.md                      # Lịch sử phiên bản
