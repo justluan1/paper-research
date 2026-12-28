@@ -18,6 +18,8 @@
 [![Agent Skills Standard](https://img.shields.io/badge/Agent%20Skills-SKILL.md-8A2BE2.svg)](#multi-ide-installation)
 [![Tests: 96 Offline Passing](https://img.shields.io/badge/tests-96%20offline%20passing-success.svg)](#testing--verification)
 [![Featured in agentic-awesome-skills](https://img.shields.io/badge/featured%20in-agentic--awesome--skills-orange.svg)](https://github.com/sickn33/agentic-awesome-skills/tree/main/skills/paper-research)
+[![Listed in awesome-ai-for-science](https://img.shields.io/badge/listed%20in-awesome--ai--for--science-0ea5e9.svg)](https://github.com/ai4s-research/awesome-ai-for-science)
+[![Available on Agensi](https://img.shields.io/badge/marketplace-agensi.io-10b981.svg)](https://www.agensi.io/skills/paper-research)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](./LICENSE)
 
 [Quickstart](#just-talk-naturally) · [Multi-IDE Install](#multi-ide-installation) · [Comparison](#why-paper-research) · [Benchmarks](#benchmarks) · [Architecture](#architecture) · [CLI Reference](#advanced-cli-reference)
@@ -27,7 +29,7 @@
 ---
 
 > **Built from 55+ open-source research repos:** `paper-research` distills the best architectural patterns — and eliminates the most painful failure modes — from **55+ academic agents, MCP servers, BibTeX managers, and `SKILL.md` suites** (full analysis in [references/benchmark_insights.md](./references/benchmark_insights.md)).  
-> **Featured in [`sickn33/agentic-awesome-skills`](https://github.com/sickn33/agentic-awesome-skills/tree/main/skills/paper-research):** Included upstream in the community catalog (MIT, 100% Python stdlib).
+> **Featured in:** [`sickn33/agentic-awesome-skills`](https://github.com/sickn33/agentic-awesome-skills/tree/main/skills/paper-research) (community catalog, MIT, 100% Python stdlib) · [`ai4s-research/awesome-ai-for-science`](https://github.com/ai4s-research/awesome-ai-for-science) (curated AI for Science list) · [`agensi.io`](https://www.agensi.io/skills/paper-research) (Agent Skills marketplace).
 
 ---
 

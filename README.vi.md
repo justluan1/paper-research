@@ -18,6 +18,8 @@
 [![Agent Skills Standard](https://img.shields.io/badge/Agent%20Skills-SKILL.md-8A2BE2.svg)](#cài-đặt-đa-ide)
 [![Tests: 96 Offline Passing](https://img.shields.io/badge/tests-96%20offline%20passing-success.svg)](#kiểm-thử--xác-minh)
 [![Featured in agentic-awesome-skills](https://img.shields.io/badge/featured%20in-agentic--awesome--skills-orange.svg)](https://github.com/sickn33/agentic-awesome-skills/tree/main/skills/paper-research)
+[![Listed in awesome-ai-for-science](https://img.shields.io/badge/listed%20in-awesome--ai--for--science-0ea5e9.svg)](https://github.com/ai4s-research/awesome-ai-for-science)
+[![Available on Agensi](https://img.shields.io/badge/marketplace-agensi.io-10b981.svg)](https://www.agensi.io/skills/paper-research)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](./LICENSE)
 
 [Dùng ngay](#chỉ-cần-hỏi-tự-nhiên) · [Cài đặt đa IDE](#cài-đặt-đa-ide) · [So sánh](#vì-sao-chọn-paper-research) · [Benchmark](#benchmark-thực-đo) · [Kiến trúc](#kiến-trúc-hệ-thống) · [CLI nâng cao](#hướng-dẫn-cli-nâng-cao)
@@ -27,7 +29,7 @@
 ---
 
 > **Đúc kết từ 55+ repo nghiên cứu mã nguồn mở:** `paper-research` chắt lọc các mẫu thiết kế xuất sắc nhất — và loại bỏ các lỗi phổ biến nhất — từ **55+ academic agent, MCP server, công cụ quản lý BibTeX và bộ `SKILL.md`** (xem phân tích chi tiết tại [references/benchmark_insights.md](./references/benchmark_insights.md)).  
-> **Đã góp mặt trong [`sickn33/agentic-awesome-skills`](https://github.com/sickn33/agentic-awesome-skills/tree/main/skills/paper-research):** Được tích hợp vào danh mục skill cộng đồng (MIT, 100% Python stdlib).
+> **Đã góp mặt tại:** [`sickn33/agentic-awesome-skills`](https://github.com/sickn33/agentic-awesome-skills/tree/main/skills/paper-research) (danh mục skill cộng đồng, MIT, 100% Python stdlib) · [`ai4s-research/awesome-ai-for-science`](https://github.com/ai4s-research/awesome-ai-for-science) (danh sách AI for Science tuyển chọn) · [`agensi.io`](https://www.agensi.io/skills/paper-research) (chợ Agent Skills).
 
 ---
 
