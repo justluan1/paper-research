@@ -265,6 +265,7 @@ flowchart LR
     B -->|"--export-ris"| RIS["<topic-slug>/exports/papers.ris"]
     B -->|"--export-csv (UTF-8 BOM)"| CSV["<topic-slug>/exports/papers.csv"]
     B -->|"--export-prisma (2 nhánh)"| PRI["<topic-slug>/exports/prisma_summary.md"]
+    B -->|"--export-obsidian <dir>"| OBS["Obsidian Papers/<cite_key>.md (chuẩn Bases)"]
     B -->|"8 cột ưu tiên + --notes-json + strict VI gate"| MAT["<topic-slug>/<slug>_matrix.md"]
     BIB & MAT --> A
     A -->|"2. Báo cáo tổng hợp 7 cột (mặc định)"| NOV["<topic-slug>/<slug>_report.md"]
@@ -286,6 +287,7 @@ flowchart LR
    - `--verify-report <report>` khóa bảng `Closest Prior Art Comparison` đúng **7 cột** (chặn cột cấm, `[NEEDS FULL-TEXT CHECK]`, placeholder và key thiếu/retracted).
    - `--verify-draft` kiểm tra citation LaTeX/Pandoc, cảnh báo nguồn chưa đọc và **báo lỗi chặn (exit code `1`)** nếu thiếu key hoặc trích nhầm bài `[RETRACTED]`; `--prune-bib <draft>` xuất file `exports/references_submission.bib` chỉ chứa các bài được trích.
    - `--export-prisma` xuất bảng tổng hợp và sơ đồ luồng ASCII chuẩn PRISMA 2020 2 nhánh vào `exports/prisma_summary.md`.
+   - `--export-obsidian <dir>` xuất mỗi paper đã kiểm chứng thành 1 file `.md` riêng (`<cite_key>.md`) tương thích **Obsidian Bases** (`title`, `authors`, `year`, `venue`, `cite_key`, `doi`, `url`, `source_scope`, `rank_quartile`, `retracted`, `status`, `method`, `key_result`, `gap`, `pdf_path`), cảnh báo rõ bài `[RETRACTED]` và bỏ qua file đã tồn tại để giữ nguyên ghi chú tay.
    - `--check-links` kiểm tra trạng thái sống/chết của DOI/URL bằng HTTP `HEAD` (tự fallback `GET` 1-byte khi gặp `HTTP 405`).
 
 ---
@@ -296,7 +298,7 @@ flowchart LR
 # 1. Từ 1 DOI hoặc tiêu đề gần đúng + tìm kiếm từ khóa (snowballing 2 tầng, chống chu trình)
 python scripts/search_papers.py --query "RAG citation verification" --snowball "VeriCite Reliable Citations" --depth 2 --max-per-hop 25 --max-nodes 80 --topic rag-hybrid
 # 2. Lọc trùng, kiểm tra [RETRACTED] và xuất BibTeX + RIS + CSV (Excel/Rayyan) + PRISMA 2020 2 nhánh
-python scripts/build_bib.py --topic rag-hybrid --lang vi --export-ris --export-csv --export-prisma
+python scripts/build_bib.py --topic rag-hybrid --lang vi --export-ris --export-csv --export-prisma --export-obsidian "path/to/Vault/Research/Papers"
 ```
 
 ---

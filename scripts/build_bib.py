@@ -2204,6 +2204,177 @@ def _write_csv_bom(path: Path, csv_text: str) -> None:
         fh.write(csv_text)
 
 
+def _yaml_quote(value: str) -> str:
+    """Format a safe double-quoted YAML scalar using JSON escaping (stdlib only)."""
+    cleaned = normalize_whitespace(str(value or ""))
+    return json.dumps(cleaned, ensure_ascii=False)
+
+
+def _safe_obsidian_filename(cite_key: str) -> str:
+    """Sanitize a cite_key into a Windows/Obsidian-safe markdown filename stem."""
+    stem = re.sub(r'[\\/:*?"<>|]+', "-", (cite_key or "").strip()).strip(". ")
+    return stem or "untitled-paper"
+
+
+def render_obsidian_note(
+    entry: BibEntry,
+    *,
+    analysis_note: dict[str, str] | None = None,
+    state_row: dict[str, str] | None = None,
+    matrix_note: tuple[str, str, str, str, str] | None = None,
+    style: str = "ieee",
+    lang: str = "en",
+) -> str:
+    """Render one verified BibEntry as an Obsidian Paper-Note compatible with Bases (Matrix.base)."""
+    a_note = analysis_note or {}
+    s_row = state_row or {}
+    scopes = (
+        entry.source_scope,
+        matrix_note[0] if matrix_note else "",
+        s_row.get("source_scope", ""),
+    )
+    effective_scope = (
+        "full-text" if "full-text" in scopes
+        else "pdf-ready" if "pdf-ready" in scopes
+        else DEFAULT_SOURCE_SCOPE
+    )
+    method = normalize_whitespace(
+        a_note.get("method") or (matrix_note[2] if matrix_note and matrix_note[2] not in UNTOUCHED_PLACEHOLDERS else "")
+    )
+    limitations = normalize_whitespace(
+        a_note.get("limitations") or (matrix_note[3] if matrix_note and matrix_note[3] not in UNTOUCHED_PLACEHOLDERS else "")
+    )
+    relevance = normalize_whitespace(
+        a_note.get("relevance") or (matrix_note[4] if matrix_note and matrix_note[4] not in UNTOUCHED_PLACEHOLDERS else "")
+    )
+    url_val = entry.url or (f"https://doi.org/{entry.doi}" if entry.doi else "")
+    status_val = "retracted" if entry.retracted else "reading"
+    year_yaml = str(entry.year) if entry.year is not None else ""
+    ref_line = format_reference(entry, style)
+    rank_val = entry.extra_fields.get("rank_quartile") or s_row.get("rank_quartile") or "None"
+    if not is_valid_rank(rank_val):
+        rank_val = "None"
+
+    tags = ["paper"]
+    merged_tag = _merge_tags(entry.tag, matrix_note[1] if matrix_note else "", s_row.get("tag", ""))
+    for tok in merged_tag.split(","):
+        slug = to_ascii_slug(tok)
+        if slug and slug not in tags:
+            tags.append(slug)
+
+    lines = [
+        "---",
+        f"title: {_yaml_quote(entry.title)}",
+        f"authors: {_yaml_quote('; '.join(entry.authors))}",
+        f"year: {year_yaml}" if year_yaml else "year:",
+        f"venue: {_yaml_quote(entry.venue)}",
+        f"cite_key: {_yaml_quote(entry.cite_key)}",
+        f"doi: {_yaml_quote(entry.doi)}",
+        f"url: {_yaml_quote(url_val)}",
+        f"source_scope: {_yaml_quote(effective_scope)}",
+        f"rank_quartile: {_yaml_quote(rank_val)}",
+        f"retracted: {'true' if entry.retracted else 'false'}",
+        f"status: {_yaml_quote(status_val)}",
+        f"method: {_yaml_quote(method)}",
+        'key_result: ""',
+        f"gap: {_yaml_quote(limitations)}",
+        f"pdf_path: {_yaml_quote(entry.local_pdf)}",
+        "tags:",
+        *[f"  - {t}" for t in tags],
+        "---",
+        "",
+        f"# {entry.title or entry.cite_key}",
+        "",
+    ]
+
+    if entry.retracted:
+        reason = f" ({entry.retraction_reason})" if entry.retraction_reason else ""
+        alert = (
+            f"> [!danger] BÀI BÁO ĐÃ BỊ RÚT (RETRACTED){reason} — KHÔNG dùng làm bằng chứng chính."
+            if lang == "vi"
+            else f"> [!danger] RETRACTED PAPER{reason} — Do NOT cite as primary evidence."
+        )
+        lines.extend([alert, ""])
+
+    if lang == "vi":
+        lines.extend([
+            "## Trích dẫn",
+            f"> {ref_line}",
+            "",
+            "## Tóm tắt / Abstract",
+            entry.abstract or "_Chưa có abstract mở từ API._",
+            "",
+            "## Phương pháp chính",
+            f"- {method}" if method else "- ",
+            "",
+            "## Hạn chế & Research Gap",
+            f"- {limitations}" if limitations else "- ",
+            "",
+            "## Độ liên quan với đề tài",
+            f"- {relevance}" if relevance else "- ",
+            "",
+            "## Ghi chú đọc sâu",
+            "- ",
+        ])
+    else:
+        lines.extend([
+            "## Citation",
+            f"> {ref_line}",
+            "",
+            "## Abstract",
+            entry.abstract or "_No open abstract from API._",
+            "",
+            "## Core Method",
+            f"- {method}" if method else "- ",
+            "",
+            "## Limitations & Research Gap",
+            f"- {limitations}" if limitations else "- ",
+            "",
+            "## Relevance",
+            f"- {relevance}" if relevance else "- ",
+            "",
+            "## Reading Notes",
+            "- ",
+        ])
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def export_obsidian_notes(
+    entries: list[BibEntry],
+    target_dir: Path,
+    *,
+    analysis_notes: dict[str, dict[str, str]] | None = None,
+    papers_state: dict[str, dict[str, str]] | None = None,
+    existing_matrix_notes: dict[str, tuple[str, str, str, str, str]] | None = None,
+    style: str = "ieee",
+    lang: str = "en",
+) -> dict[str, list[str]]:
+    """Export one Markdown note per BibEntry into an Obsidian folder without overwriting existing notes."""
+    target_dir.mkdir(parents=True, exist_ok=True)
+    a_map = analysis_notes or {}
+    s_map = papers_state or {}
+    m_map = existing_matrix_notes or {}
+    created: list[str] = []
+    skipped: list[str] = []
+    for entry in entries:
+        stem = _safe_obsidian_filename(entry.cite_key)
+        note_path = target_dir / f"{stem}.md"
+        if note_path.exists():
+            skipped.append(entry.cite_key)
+            continue
+        content = render_obsidian_note(
+            entry,
+            analysis_note=a_map.get(entry.cite_key),
+            state_row=s_map.get(entry.cite_key),
+            matrix_note=m_map.get(entry.cite_key),
+            style=style,
+            lang=lang,
+        )
+        _write_text(note_path, content)
+        created.append(entry.cite_key)
+    return {"created": created, "skipped": skipped}
+
+
 def collect_prisma_stats(
     out_dir: Path,
     bib_path: Path | None = None,
@@ -3075,6 +3246,15 @@ def build_arg_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--export-obsidian",
+        default=None,
+        metavar="DIR",
+        help=(
+            "Export one Paper-Note Markdown file per verified entry into DIR "
+            "(compatible with Obsidian Bases / Matrix.base); skips existing files to preserve edits."
+        ),
+    )
+    parser.add_argument(
         "--verify-report",
         default=None,
         metavar="REPORT",
@@ -3390,6 +3570,25 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 print(f"Exported PRISMA 2020 summary -> {prisma_path}")
                 handled_standalone = True
+        if args.export_obsidian and existing_entries:
+            _hydrate_entries_from_cache(
+                existing_entries, out_dir / CACHE_SUBDIR / "search_results.json"
+            )
+            obs_lang = resolve_language(args.lang, read_matrix_path, [])
+            obs_res = export_obsidian_notes(
+                existing_entries,
+                Path(args.export_obsidian),
+                analysis_notes=cached_analysis_notes,
+                papers_state=load_papers_state(out_dir),
+                existing_matrix_notes=parse_existing_matrix_notes(read_matrix_path),
+                style=args.style,
+                lang=obs_lang,
+            )
+            print(
+                f"Exported Obsidian notes -> {args.export_obsidian} "
+                f"(created: {len(obs_res['created'])}, skipped existing: {len(obs_res['skipped'])})"
+            )
+            handled_standalone = True
         if handled_standalone:
             if standalone_strict_failed:
                 print(
@@ -3567,6 +3766,21 @@ def main(argv: list[str] | None = None) -> int:
             ),
         )
         print(f"Exported PRISMA 2020 summary: {prisma_path}")
+
+    if args.export_obsidian:
+        obs_res = export_obsidian_notes(
+            merged_entries,
+            Path(args.export_obsidian),
+            analysis_notes=cached_analysis_notes,
+            papers_state=load_papers_state(out_dir),
+            existing_matrix_notes=updated_matrix_notes,
+            style=args.style,
+            lang=effective_lang,
+        )
+        print(
+            f"Exported Obsidian notes -> {args.export_obsidian} "
+            f"(created: {len(obs_res['created'])}, skipped existing: {len(obs_res['skipped'])})"
+        )
 
     pdf_ready = [e.cite_key for e in merged_entries if e.local_pdf and e.source_scope != "full-text"]
     if pdf_ready:

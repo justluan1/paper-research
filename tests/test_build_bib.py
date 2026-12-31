@@ -57,6 +57,91 @@ class TestBuildBibCore(unittest.TestCase):
         args = bb.build_arg_parser().parse_args([])
         self.assertEqual(args.out_dir, "paper-research")
 
+    def test_export_obsidian_notes_matrix_compatible_and_idempotent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "paper-research" / "demo-topic"
+            obs_dir = Path(tmp) / "obsidian-papers"
+            entries = [
+                bb.BibEntry(
+                    cite_key="smith2025mpc",
+                    entry_type="inproceedings",
+                    title="Safe MPC: A \"Quoted\" Benchmark",
+                    authors=["Alice Smith", "Bob Lee"],
+                    year=2025,
+                    venue="ICRA",
+                    doi="10.1000/mpc.2025",
+                    abstract="Model predictive control for mobile robots.",
+                    source="openalex",
+                    source_scope="abstract-only",
+                    tag="mpc",
+                ),
+                bb.BibEntry(
+                    cite_key="bad2022retracted",
+                    entry_type="article",
+                    title="Retracted Study",
+                    authors=["John Doe"],
+                    year=2022,
+                    venue="Test Journal",
+                    retracted=True,
+                    retraction_reason="Data fabrication",
+                    source="crossref",
+                ),
+            ]
+            analysis = {
+                "smith2025mpc": {
+                    "method": "Ràng buộc an toàn dùng CBF-MPC",
+                    "limitations": "Chưa thử ngoài trời",
+                    "relevance": "Baseline chính cho Mobile-Robot-MPC",
+                }
+            }
+            res1 = bb.export_obsidian_notes(
+                entries,
+                obs_dir,
+                analysis_notes=analysis,
+                style="ieee",
+                lang="vi",
+            )
+            self.assertEqual(res1["created"], ["smith2025mpc", "bad2022retracted"])
+            self.assertEqual(res1["skipped"], [])
+
+            note_path = obs_dir / "smith2025mpc.md"
+            note_text = note_path.read_text(encoding="utf-8")
+            self.assertIn('title: "Safe MPC: A \\"Quoted\\" Benchmark"', note_text)
+            self.assertIn("year: 2025", note_text)
+            self.assertIn('method: "Ràng buộc an toàn dùng CBF-MPC"', note_text)
+            self.assertIn('gap: "Chưa thử ngoài trời"', note_text)
+            self.assertIn('key_result: ""', note_text)
+            self.assertIn('status: "reading"', note_text)
+            self.assertIn("retracted: false", note_text)
+            self.assertIn("  - paper", note_text)
+            self.assertIn("  - mpc", note_text)
+
+            bad_text = (obs_dir / "bad2022retracted.md").read_text(encoding="utf-8")
+            self.assertIn("retracted: true", bad_text)
+            self.assertIn('status: "retracted"', bad_text)
+            self.assertIn("RETRACTED", bad_text)
+
+            # Manual edit must never be overwritten on re-run.
+            note_path.write_text(note_text + "\nGhi chú riêng của tôi.\n", encoding="utf-8")
+            res2 = bb.export_obsidian_notes(entries, obs_dir, analysis_notes=analysis, lang="vi")
+            self.assertEqual(res2["created"], [])
+            self.assertEqual(res2["skipped"], ["smith2025mpc", "bad2022retracted"])
+            self.assertIn("Ghi chú riêng của tôi.", note_path.read_text(encoding="utf-8"))
+
+            # Standalone CLI invocation using existing references.bib
+            bib_dir = out_dir / "exports"
+            bib_dir.mkdir(parents=True, exist_ok=True)
+            (bib_dir / "references.bib").write_text(bb.render_bibtex(entries), encoding="utf-8")
+            obs_cli_dir = Path(tmp) / "obsidian-cli"
+            rc = bb.main([
+                "--out-dir", str(Path(tmp) / "paper-research"),
+                "--topic", "demo-topic",
+                "--export-obsidian", str(obs_cli_dir),
+            ])
+            self.assertEqual(rc, 0)
+            self.assertTrue((obs_cli_dir / "smith2025mpc.md").exists())
+            self.assertTrue((obs_cli_dir / "bad2022retracted.md").exists())
+
     def test_dedupe_merges_arxiv_openalex_crossref_and_upgrades_preprint(self) -> None:
         raw_entries = self._load_fixture_entries()
         self.assertEqual(len(raw_entries), 6)

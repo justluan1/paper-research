@@ -64,7 +64,7 @@ python "<SKILL_DIR>/scripts/build_bib.py" --out-dir paper-research --topic "<top
 python "<SKILL_DIR>/scripts/build_bib.py" --out-dir paper-research --topic "<topic-slug>" --notes-json "paper-research/<topic-slug>/.cache/notes_batch.json" --lang <vi|en>
 ```
 - **Strict `--lang vi` gate:** `--lang vi` **fails (exit code `1`) by default** if any row lacks a Vietnamese summary or still has raw English abstract (no `_[Chưa dịch sang tiếng Việt]_` written unless `--allow-untranslated`). Workflow: run `--dump-notes-template` → review `[OFF-TOPIC?]` markers & fill 100% Vietnamese `method`/`limitations`/`relevance` in `.cache/notes_batch.json` → re-run `build_bib.py --lang vi --notes-json ...` until exit code `0`. Keep `[Inferred: Title + Snippet]` on `<250`-char snippets.
-- Optional: `--allow-untranslated`, `--no-matrix`, `--export-matrix`, `--export-ris`, `--export-csv`, `--export-prisma`, `--check-links`, `--style ieee|apa|acm`, `--verify-report <report>`, `--verify-draft <draft>`, `--prune-bib <draft>`.
+- Optional: `--allow-untranslated`, `--no-matrix`, `--export-matrix`, `--export-ris`, `--export-csv`, `--export-prisma`, `--export-obsidian <dir>`, `--check-links`, `--style ieee|apa|acm`, `--verify-report <report>`, `--verify-draft <draft>`, `--prune-bib <draft>`.
 
 ### Phase 3 — Full Synthesis Report (Default on Every Search)
 - **Always run Phase 1 → Phase 2 → Phase 3** for paper search/recommendation requests (skip `<topic-slug>_report.md` **only** if the user explicitly asks for *"chỉ cần danh sách nhanh / quick list only / no report"*). For follow-ups on the same topic, always reuse `--topic <existing-slug>` with `--append`.

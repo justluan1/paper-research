@@ -265,6 +265,7 @@ flowchart LR
     B -->|"--export-ris"| RIS["<topic-slug>/exports/papers.ris"]
     B -->|"--export-csv (UTF-8 BOM)"| CSV["<topic-slug>/exports/papers.csv"]
     B -->|"--export-prisma (dual-branch)"| PRI["<topic-slug>/exports/prisma_summary.md"]
+    B -->|"--export-obsidian <dir>"| OBS["Obsidian Papers/<cite_key>.md (Bases-ready)"]
     B -->|"8-col priority-sorted + --notes-json + strict VI gate"| MAT["<topic-slug>/<slug>_matrix.md"]
     BIB & MAT --> A
     A -->|"2. Default 7-col Synthesis Report"| NOV["<topic-slug>/<slug>_report.md"]
@@ -286,6 +287,7 @@ flowchart LR
    - `--verify-report <report>` locks the `Closest Prior Art Comparison` table to **exact 7 columns** (rejecting forbidden benchmark/metrics columns, `[NEEDS FULL-TEXT CHECK]` spam, placeholders, and missing/retracted keys).
    - `--verify-draft` audits LaTeX/Pandoc citations, warns on unread scopes, and **fails (exit code `1`)** on missing keys or `[RETRACTED]` citations; `--prune-bib <draft>` writes only cited records to `exports/references_submission.bib`.
    - `--export-prisma` writes reproducible dual-branch PRISMA 2020 screening counts and an ASCII flow diagram to `exports/prisma_summary.md`.
+   - `--export-obsidian <dir>` writes one verified, Obsidian Bases-compatible Paper-Note (`<cite_key>.md`) per entry (YAML properties `title`, `authors`, `year`, `venue`, `cite_key`, `doi`, `url`, `source_scope`, `rank_quartile`, `retracted`, `status`, `method`, `key_result`, `gap`, `pdf_path`), flagging `[RETRACTED]` papers and skipping existing files to preserve manual notes.
    - `--check-links` probes DOI/URL reachability via HTTP `HEAD` (with 1-byte `GET` fallback on `HTTP 405`).
 
 ---
@@ -296,7 +298,7 @@ flowchart LR
 # 1. Start from 1 DOI or approximate title + keyword search (2-hop snowballing, cycle-safe)
 python scripts/search_papers.py --query "RAG citation verification" --snowball "VeriCite Reliable Citations" --depth 2 --max-per-hop 25 --max-nodes 80 --topic rag-hybrid
 # 2. Dedupe, flag [RETRACTED], and export BibTeX + RIS + Excel/Rayyan CSV + dual-branch PRISMA 2020
-python scripts/build_bib.py --topic rag-hybrid --export-ris --export-csv --export-prisma
+python scripts/build_bib.py --topic rag-hybrid --export-ris --export-csv --export-prisma --export-obsidian "path/to/Vault/Research/Papers"
 ```
 
 ---
